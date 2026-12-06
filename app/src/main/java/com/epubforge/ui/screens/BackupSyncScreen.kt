@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -365,7 +366,7 @@ private fun PasswordField(value: String, onChange: (String) -> Unit, label: Stri
     OutlinedTextField(
         value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true, shape = FieldShape,
         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
         trailingIcon = {
             IconButton(onClick = { visible = !visible }) {
                 Icon(if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, if (visible) "Hide password" else "Show password")
@@ -389,8 +390,9 @@ private fun WebDavForm(initialUrl: String, initialUser: String, busy: Boolean, e
         )
         OutlinedTextField(url, { url = it }, label = { Text("Server address") }, singleLine = true, shape = FieldShape,
             placeholder = { Text("https://example.com/dav/") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true, shape = FieldShape, modifier = Modifier.fillMaxWidth())
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true, shape = FieldShape,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth())
         PasswordField(pass, { pass = it }, "Password or app password")
         if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -422,7 +424,7 @@ private fun SupabaseForm(
         }
         OutlinedTextField(url, { url = it }, label = { Text("Project URL") }, singleLine = true, shape = FieldShape,
             placeholder = { Text("https://abcd1234.supabase.co") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth())
         OutlinedTextField(key, { key = it }, label = { Text("Anon / publishable key") }, singleLine = true, shape = FieldShape, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, shape = FieldShape,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())

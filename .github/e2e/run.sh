@@ -229,8 +229,8 @@ open_backup_screen() {
   tap "More" last; sleep 1
   tap "Backup and sync"; sleep 2
 }
-type_into() { # label regex, text
-  tap "$1" && { A shell input text "$2"; sleep 0.5; }
+type_into() { # label regex, text; closes the keyboard afterwards so the next field is on screen
+  tap "$1" && { A shell input text "$2"; sleep 0.5; A shell input keyevent KEYCODE_BACK; sleep 1; }
 }
 connect_webdav() {
   open_backup_screen
@@ -238,7 +238,6 @@ connect_webdav() {
   type_into "Server address" "http://10.0.2.2:8090/"
   type_into "Username" "tester"
   type_into "Password or app password" "secret"
-  A shell input keyevent KEYCODE_BACK; sleep 1   # hide the keyboard, which covers the button
   shot "webdav_form_$1"
   tap "Connect"
   wait_for "Sync now" 60 && sleep 4
