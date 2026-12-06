@@ -1,0 +1,20 @@
+name: Probe versions
+on: pull_request
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          v() { curl -s "$1/maven-metadata.xml" | grep -o '<version>[^<]*</version>' | sed 's/<[^>]*>//g' | tail -${2:-8} | tr '\n' ' '; echo " <= $1"; }
+          G=https://dl.google.com/dl/android/maven2; C=https://repo1.maven.org/maven2
+          v $G/androidx/compose/material3/material3 6
+          v $G/androidx/compose/compose-bom 6
+          v $G/com/android/tools/build/gradle 10
+          v $G/androidx/room/room-runtime 6
+          v $G/androidx/activity/activity-compose 4
+          v $G/androidx/navigation/navigation-compose 4
+          v $G/androidx/lifecycle/lifecycle-runtime-compose 4
+          v $C/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin 15
+          v $C/org/jetbrains/kotlin/kotlin-gradle-plugin 12
+          curl -s $G/androidx/compose/material3/material3/1.5.0-rc01/material3-1.5.0-rc01.module | grep -o '"minCompileSdk[^,]*\|"org.jetbrains.kotlin[^}]*' | head
+          curl -s $G/androidx/compose/material3/material3-android/1.5.0-rc01/material3-android-1.5.0-rc01.module | grep -io 'minCompileSdk[^,]*\|"version": *{[^}]*}' | head -20
