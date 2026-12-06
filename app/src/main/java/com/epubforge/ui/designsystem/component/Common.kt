@@ -15,7 +15,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.ui.unit.Dp
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LoadingIndicator
@@ -68,11 +76,13 @@ fun ScreenScaffold(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val bar = LocalFloatingBarInsets.current
+    // Scaffold already lifts the FAB and snackbar above the gesture bar; add only the floating bar's own height.
+    val aboveBar = (bar.asPaddingValues().calculateBottomPadding() - WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()).coerceAtLeast(0.dp)
     Scaffold(
         modifier = modifier,
         topBar = topBar,
-        floatingActionButton = { Box(Modifier.padding(bar.asPaddingValues())) { floatingActionButton() } },
-        snackbarHost = { if (snackbarHost != null) SnackbarHost(snackbarHost, Modifier.padding(bar.asPaddingValues())) },
+        floatingActionButton = { Box(Modifier.padding(bottom = aboveBar)) { floatingActionButton() } },
+        snackbarHost = { if (snackbarHost != null) SnackbarHost(snackbarHost, Modifier.padding(bottom = aboveBar)) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { inner ->
         val dir = LocalLayoutDirection.current
@@ -86,6 +96,36 @@ fun ScreenScaffold(
             ),
         )
     }
+}
+
+/**
+ * Pull to refresh for screens under the floating header: the indicator comes down from below the header
+ * ([topPadding]) instead of hiding behind it.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HeaderPullToRefresh(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    topPadding: Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val state = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = modifier,
+        state = state,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = state,
+                isRefreshing = isRefreshing,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = topPadding),
+            )
+        },
+        content = content,
+    )
 }
 
 /** Empty or no-results state: a large duotone icon in a tinted circle, a title and a line of help. */

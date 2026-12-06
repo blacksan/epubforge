@@ -65,6 +65,11 @@ import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.unit.sp
+import com.epubforge.ui.designsystem.component.HeaderPullToRefresh
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -289,6 +294,10 @@ fun StoryScreen(storyId: String, onBack: () -> Unit) {
                         IconButton(onClick = { visible.map { it.url }.filter { it !in selected }.forEach { selected += it } }) {
                             Icon(Icons.Filled.SelectAll, "Select all")
                         }
+                        IconButton(onClick = {
+                            val now = visible.map { it.url }.filter { it !in selected }
+                            selected.clear(); selected.addAll(now)
+                        }) { Icon(Icons.Filled.FlipToBack, "Invert selection") }
                     },
                 )
             } else {
@@ -331,7 +340,8 @@ fun StoryScreen(storyId: String, onBack: () -> Unit) {
         },
     ) { padding ->
         if (s == null) return@Scaffold
-        PullToRefreshBox(
+        HeaderPullToRefresh(
+            topPadding = padding.calculateTopPadding(),
             isRefreshing = refreshing,
             onRefresh = {
                 refreshing = true
@@ -439,13 +449,13 @@ fun StoryScreen(storyId: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SelectionAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun RowScope.SelectionAction(icon: ImageVector, label: String, onClick: () -> Unit) {
     Column(
-        Modifier.clip(CircleShape).clickable(onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+        Modifier.weight(1f).clip(CircleShape).clickable(onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 10.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, null, Modifier.size(24.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -515,18 +525,25 @@ private fun Hero(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (resumeLabel != null) Button(onClick = onResume, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
-                Icon(ForgeIcons.Read, null, Modifier.size(22.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(resumeLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (resumeLabel != null) Button(
+                onClick = onResume,
+                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+            ) {
+                Icon(ForgeIcons.Read, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    resumeLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = MaterialTheme.typography.labelLarge.fontSize),
+                )
             } else Spacer(Modifier.weight(1f))
             Box {
-                FilledTonalIconButton(onClick = onDownload, colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest), modifier = Modifier.size(width = 64.dp, height = 52.dp)) {
+                FilledTonalIconButton(onClick = onDownload, colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest), modifier = Modifier.size(52.dp)) {
                     Icon(ForgeIcons.Downloads, "Download chapters")
                 }
                 downloadMenu()
             }
-            FilledTonalIconButton(onClick = onExport, colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest), modifier = Modifier.size(width = 64.dp, height = 52.dp)) {
+            FilledTonalIconButton(onClick = onExport, colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest), modifier = Modifier.size(52.dp)) {
                 Icon(ForgeIcons.Export, "Export EPUB")
             }
         }
@@ -535,7 +552,7 @@ private fun Hero(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FlowRowPills(pills: List<Pair<String, Color>>) {
+internal fun FlowRowPills(pills: List<Pair<String, Color>>) {
     FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         pills.forEach { (t, c) -> StatusPill(t, c) }
     }

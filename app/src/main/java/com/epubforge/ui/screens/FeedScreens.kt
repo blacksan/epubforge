@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import com.epubforge.ui.designsystem.component.HeaderPullToRefresh
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -91,7 +93,8 @@ fun UpdatesScreen(onOpenStory: (String) -> Unit) {
             }
         }
     }) { padding ->
-        PullToRefreshBox(
+        HeaderPullToRefresh(
+            topPadding = padding.calculateTopPadding(),
             isRefreshing = progress.running,
             onRefresh = { app.scope.launch { app.updates.check() } },
             modifier = Modifier.fillMaxSize(),
@@ -109,8 +112,8 @@ fun UpdatesScreen(onOpenStory: (String) -> Unit) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                         groups.forEach { (day, entries) ->
                             item(key = "h-$day") { SectionHeader(day) }
-                            item(key = "g-$day") {
-                                CardRows(entries) { u ->
+                            itemsIndexed(entries, key = { _, u -> u.chapter.storyId + u.chapter.url }) { i, u ->
+                                CardSegment(i, entries.size) {
                                     val c = u.chapter
                                     val story = byId[c.storyId]
                                     val state = dl[app.downloads.key(c.storyId, c.url)]
@@ -187,8 +190,8 @@ fun HistoryScreen(onOpenStory: (String) -> Unit) {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                     groups.forEach { (day, entries) ->
                         item(key = "h-$day") { SectionHeader(day) }
-                        item(key = "g-$day") {
-                            CardRows(entries) { h ->
+                        itemsIndexed(entries, key = { _, h -> "h-" + h.entry.storyId }) { i, h ->
+                            CardSegment(i, entries.size) {
                                 val story = byId[h.entry.storyId]
                                 Row(
                                     Modifier.fillMaxWidth().clickable {

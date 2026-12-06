@@ -109,7 +109,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        handleIntent(intent)
+        // Only on a fresh start: after rotation or a theme change the same intent would import and open the file again.
+        if (savedInstanceState == null) handleIntent(intent)
         setContent {
             val settings by app.settings.flow.collectAsStateWithLifecycle()
             AppTheme(settings.theme, settings.dynamicColor, settings.pureBlack) {

@@ -141,10 +141,12 @@ fun BookDetailScreen(story: Story, onBack: () -> Unit) {
                             "by ${story.author}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
                         )
-                        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StatusPill(story.site.ifBlank { "Ebook" }, MaterialTheme.colorScheme.primary)
-                            if (present) StatusPill(Fmt.size(file!!.length()), MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        FlowRowPills(
+                            listOfNotNull(
+                                story.site.ifBlank { "Ebook" } to MaterialTheme.colorScheme.primary,
+                                if (present) Fmt.size(file!!.length()) to MaterialTheme.colorScheme.onSurfaceVariant else null,
+                            ),
+                        )
                         LinearProgressIndicator(
                             progress = { if (book?.read == true) 1f else progress },
                             modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(6.dp),
@@ -156,7 +158,10 @@ fun BookDetailScreen(story: Story, onBack: () -> Unit) {
                                 book?.read == true -> "Finished"
                                 progress > 0.001f -> "${(progress * 100).roundToInt()}% read"
                                 else -> "Not started"
-                            } + (history?.let { " · last read ${Fmt.relativeDay(it.readAt).lowercase()}" } ?: ""),
+                            } + (history?.let { h ->
+                                " · last read ${Fmt.relativeDay(h.readAt).lowercase()}" +
+                                    if (h.chapterTitle.isNotBlank() && h.chapterTitle != story.title) " · ${h.chapterTitle}" else ""
+                            } ?: ""),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 6.dp),
                         )

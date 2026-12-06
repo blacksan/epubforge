@@ -8,6 +8,9 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import com.epubforge.ui.designsystem.component.HeaderPullToRefresh
+import com.epubforge.ui.designsystem.component.tonalButtonColors
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,7 +56,7 @@ import kotlinx.coroutines.launch
 private enum class LibraryFilter(val label: String) { All("All"), Unread("Unread"), Books("Books") }
 
 @Composable
-fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, @Suppress("UNUSED_PARAMETER") onImport: () -> Unit) {
+fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, onImport: () -> Unit) {
     val context = LocalContext.current
     val app = context.app
     val scope = rememberCoroutineScope()
@@ -133,7 +136,8 @@ fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, @Suppress("U
             )
         },
     ) { padding ->
-        PullToRefreshBox(
+        HeaderPullToRefresh(
+            topPadding = padding.calculateTopPadding(),
             isRefreshing = syncState is SyncState.Running || updateState.running,
             onRefresh = {
                 // Like Mihon: pull down to check every story for new chapters (and sync).
@@ -185,12 +189,18 @@ fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, @Suppress("U
                     "Tap Add story and paste a link from Royal Road or any site WebToEpub supports, then download chapters " +
                         "and read them offline. Or import your own EPUB, MOBI, AZW3, FB2, CBZ or PDF files.",
                     Modifier.padding(padding),
+                    action = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onAdd) { Text("Add story") }
+                            FilledTonalButton(onClick = onImport, colors = tonalButtonColors()) { Text("Import a file") }
+                        }
+                    },
                 )
                 settings.libraryList -> LazyColumn(Modifier.fillMaxSize(), contentPadding = padding.plusBottom(80.dp)) {
                     item(key = "chips") { chips(16.dp) }
                     if (shown.isEmpty()) item(key = "none") { NoMatches(query) }
-                    else item(key = "list") {
-                        CardRows(shown, Modifier.padding(top = 6.dp)) { item ->
+                    else itemsIndexed(shown, key = { _, it -> it.story.id }) { i, item ->
+                        CardSegment(i, shown.size) {
                             Row(
                                 Modifier.fillMaxWidth().clickable { onOpenStory(item.story.id) }.padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
