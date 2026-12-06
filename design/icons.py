@@ -1,3 +1,4 @@
+"""Duotone icon set of EpubForge (24x24). Edit here, then run design/gen_icons.py to rewrite ForgeIcons.kt."""
 # name -> list of (path, secondary, evenodd, stroke)
 P=lambda d,s=False,e=False,k=0:(d,s,e,k)
 def rr(x,y,w,h,r):
@@ -25,5 +26,6 @@ ICONS={
  'Read':[P(circ(12,12,9.6),True),P("M9.6 7.8v8.4l6.6-4.2z")],
  'Export':[P("M6.4 2.6h7.4l5.8 5.8v11a2 2 0 0 1-2 2H6.4a2 2 0 0 1-2-2V4.6a2 2 0 0 1 2-2z",True),P("M13.8 2.6v3.8a2 2 0 0 0 2 2h3.8z"),P("M12 11v7M9 15l3 3 3-3",k=2.4)],
  'Globe':[P(circ(12,12,9.6),True),P("M12 2.4c2.6 2.6 3.8 5.8 3.8 9.6s-1.2 7-3.8 9.6c-2.6-2.6-3.8-5.8-3.8-9.6S9.4 5 12 2.4zM2.8 12h18.4",k=2)],
+ 'Check':[P(circ(12,12,9.6),True),P("M7.4 12.4l3.2 3.2 6-6.8",k=2.6)],
  'Search':[P(circ(10.4,10.4,7.2),True),P("M15.6 15.6l5 5",k=2.8)],
 }

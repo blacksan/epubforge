@@ -10,6 +10,24 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalConfiguration
+import com.epubforge.ui.designsystem.component.LocalFloatingBarInsets
+import com.epubforge.ui.designsystem.component.OdinEmphasizedEasing
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
@@ -25,30 +43,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.NewReleases
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import com.epubforge.ui.designsystem.component.LoadingSpinner
+import com.epubforge.ui.designsystem.theme.FieldShape
+import com.epubforge.ui.designsystem.icon.ForgeIcons
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -62,7 +69,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
@@ -87,7 +93,7 @@ import com.epubforge.ui.screens.SettingsScreen
 import com.epubforge.ui.screens.StoryScreen
 import com.epubforge.ui.screens.SyncScreen
 import com.epubforge.ui.screens.UpdatesScreen
-import com.epubforge.ui.theme.EpubForgeTheme
+import com.epubforge.ui.designsystem.theme.AppTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -106,7 +112,7 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
         setContent {
             val settings by app.settings.flow.collectAsStateWithLifecycle()
-            EpubForgeTheme(settings.theme, settings.dynamicColor, settings.pureBlack) {
+            AppTheme(settings.theme, settings.dynamicColor, settings.pureBlack) {
                 AppRoot(
                     incoming.value, { incoming.value = null }, navRequest.value, { navRequest.value = null },
                     incomingFiles.value, { incomingFiles.value = emptyList() },
@@ -146,16 +152,6 @@ class MainActivity : ComponentActivity() {
         Regex("""https?://\S+""").find(text)?.let { incoming.value = it.value }
     }
 }
-
-private data class Tab(val route: String, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
-
-private val tabs = listOf(
-    Tab("library", "Library", Icons.AutoMirrored.Outlined.MenuBook, Icons.AutoMirrored.Filled.MenuBook),
-    Tab("updates", "Updates", Icons.Outlined.NewReleases, Icons.Filled.NewReleases),
-    Tab("history", "History", Icons.Outlined.History, Icons.Filled.History),
-    Tab("downloads", "Downloads", Icons.Outlined.Download, Icons.Filled.Download),
-    Tab("more", "More", Icons.Outlined.MoreHoriz, Icons.Filled.MoreHoriz),
-)
 
 @Composable
 private fun AppRoot(
@@ -233,45 +229,64 @@ private fun AppRoot(
     val queue by context.app.db.queue().observe().collectAsStateWithLifecycle(initialValue = emptyList())
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
-    val showBar = tabs.any { it.route == route }
+    val current = Tab.entries.firstOrNull { it.route == route }
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    val floating = current != null && !wide
+    val badges = if (queue.isNotEmpty()) mapOf(Tab.Downloads to queue.size) else emptyMap()
 
-    Scaffold(
-        bottomBar = {
-            AnimatedVisibility(showBar, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
-                NavigationBar {
-                    tabs.forEach { tab ->
-                        val selected = route == tab.route
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { nav.navigateTab(tab.route) },
-                            icon = {
-                                BadgedBox(badge = { if (tab.route == "downloads" && queue.isNotEmpty()) Badge { Text("${queue.size}") } }) {
-                                    Icon(if (selected) tab.selectedIcon else tab.icon, tab.label)
-                                }
-                            },
-                            label = { Text(tab.label, maxLines = 1) },
-                        )
+    // Phones: the floating pill bar over the content; tab screens keep clear of it through LocalFloatingBarInsets.
+    // Tablets and foldables (600 dp and wider): a navigation rail.
+    val barInsets = if (floating) {
+        WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).add(WindowInsets(bottom = FloatingBarClearance))
+    } else WindowInsets(0, 0, 0, 0)
+    Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        if (wide && current != null) {
+            NavigationRail(containerColor = MaterialTheme.colorScheme.background, modifier = Modifier.padding(top = 24.dp)) {
+                Spacer(Modifier.weight(1f))
+                Tab.entries.forEach { tab ->
+                    NavigationRailItem(
+                        selected = tab == current,
+                        onClick = { nav.navigateTab(tab.route) },
+                        icon = {
+                            BadgedBox(badge = { badges[tab]?.let { Badge { Text("$it") } } }) { Icon(tab.icon, null) }
+                        },
+                        label = { Text(tab.label, maxLines = 1) },
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+            }
+        }
+        CompositionLocalProvider(LocalFloatingBarInsets provides barInsets) {
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                NavHost(
+                    nav, startDestination = "library",
+                    enterTransition = { fadeIn(tween(FADE_MS)) }, exitTransition = { fadeOut(tween(FADE_MS)) },
+                ) {
+                    val openStory: (String) -> Unit = { nav.navigate("story/$it") }
+                    composable("library") {
+                        LibraryScreen(onOpenStory = openStory, onAdd = { addUrl = "" }, onImport = { pickBooks.launch(com.epubforge.data.BookFormats.mimeTypes) })
                     }
+                    composable("updates") { UpdatesScreen(onOpenStory = openStory) }
+                    composable("history") { HistoryScreen(onOpenStory = openStory) }
+                    composable("downloads") { DownloadsScreen(onOpenStory = openStory) }
+                    composable("more") { MoreScreen(onNavigate = { nav.navigate(it) }, onImport = { pickBooks.launch(com.epubforge.data.BookFormats.mimeTypes) }) }
+                    composable("story/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                        StoryScreen(storyId = entry.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() })
+                    }
+                    composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
+                    composable("sync") { SyncScreen(onBack = { nav.popBackStack() }) }
+                    composable("options") { OptionsScreen(onBack = { nav.popBackStack() }) }
+                    composable("about") { AboutScreen(onBack = { nav.popBackStack() }) }
+                }
+                AnimatedVisibility(
+                    visible = floating,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = slideInVertically(tween(MOVE_MS, easing = OdinEmphasizedEasing)) { it } + fadeIn(tween(FADE_MS)),
+                    exit = slideOutVertically(tween(MOVE_MS, easing = OdinEmphasizedEasing)) { it } + fadeOut(tween(FADE_MS)),
+                ) {
+                    FloatingNavBar(selected = current, onSelect = { nav.navigateTab(it.route) }, badges = badges)
                 }
             }
-        },
-    ) { padding ->
-        NavHost(nav, startDestination = "library", modifier = Modifier.padding(bottom = padding.calculateBottomPadding())) {
-            val openStory: (String) -> Unit = { nav.navigate("story/$it") }
-            composable("library") {
-                LibraryScreen(onOpenStory = openStory, onAdd = { addUrl = "" }, onImport = { pickBooks.launch(com.epubforge.data.BookFormats.mimeTypes) })
-            }
-            composable("updates") { UpdatesScreen(onOpenStory = openStory) }
-            composable("history") { HistoryScreen(onOpenStory = openStory) }
-            composable("downloads") { DownloadsScreen(onOpenStory = openStory) }
-            composable("more") { MoreScreen(onNavigate = { nav.navigate(it) }) }
-            composable("story/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
-                StoryScreen(storyId = entry.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() })
-            }
-            composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
-            composable("sync") { SyncScreen(onBack = { nav.popBackStack() }) }
-            composable("options") { OptionsScreen(onBack = { nav.popBackStack() }) }
-            composable("about") { AboutScreen(onBack = { nav.popBackStack() }) }
         }
     }
 
@@ -280,7 +295,7 @@ private fun AppRoot(
             onDismissRequest = {},
             confirmButton = {},
             title = { Text("Importing") },
-            text = { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text("Adding to your library…") } },
+            text = { Row(verticalAlignment = Alignment.CenterVertically) { LoadingSpinner(Modifier.size(32.dp)); Spacer(Modifier.width(12.dp)); Text("Adding to your library…") } },
         )
     }
     if (importErrors.isNotEmpty()) {
@@ -372,20 +387,25 @@ private fun AddStorySheet(initial: String, onImport: () -> Unit, onDismiss: () -
                         Icon(Icons.Filled.ContentPaste, "Paste")
                     }
                 },
+                shape = FieldShape,
                 modifier = Modifier.fillMaxWidth(),
             )
             if (working) Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                LoadingSpinner(Modifier.size(32.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
             }
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onImport, enabled = !working) { Text("Import a file") }
+                TextButton(onClick = onImport, enabled = !working) {
+                    Icon(ForgeIcons.Import, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Import a file")
+                }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onDismiss, enabled = !working) { Text("Cancel") }
                 Spacer(Modifier.width(8.dp))
-                Button(onClick = { add() }, enabled = url.isNotBlank() && !working) { Text("Add to library") }
+                Button(onClick = { add() }, enabled = url.isNotBlank() && !working, modifier = Modifier.height(48.dp)) { Text("Add") }
             }
             Spacer(Modifier.height(24.dp))
         }

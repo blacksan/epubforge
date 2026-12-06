@@ -88,7 +88,7 @@ val keystoreFile = rootProject.file("app/release.jks")
 
 android {
     namespace = "com.epubforge"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.epubforge"

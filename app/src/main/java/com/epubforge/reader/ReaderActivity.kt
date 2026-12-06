@@ -117,7 +117,7 @@ import com.epubforge.data.Chapter
 import com.epubforge.data.Story
 import com.epubforge.engine.ASSET_HOST
 import com.epubforge.engine.AssetServer
-import com.epubforge.ui.theme.EpubForgeTheme
+import com.epubforge.ui.designsystem.theme.AppTheme
 import com.epubforge.ui.BookActions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -535,7 +535,7 @@ class ReaderActivity : ComponentActivity() {
             LaunchedEffect(showControls, s) { applyWindow(s, showControls) }
             BackHandler(enabled = showControls) { controls.value = false }
 
-            EpubForgeTheme(if (theme.dark) 2 else 1, appSettings.dynamicColor, appSettings.pureBlack) {
+            AppTheme(if (theme.dark) 2 else 1, appSettings.dynamicColor, appSettings.pureBlack) {
                 Box(Modifier.fillMaxSize().background(bg)) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),

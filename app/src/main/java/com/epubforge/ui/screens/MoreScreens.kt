@@ -31,7 +31,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import com.epubforge.ui.designsystem.component.LoadingSpinner
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,7 +44,17 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import com.epubforge.ui.designsystem.component.AppCard
+import com.epubforge.ui.designsystem.component.IconRow
+import com.epubforge.ui.designsystem.component.PillIconButton
+import com.epubforge.ui.designsystem.component.RowGroup
+import com.epubforge.ui.designsystem.component.ScreenScaffold
+import com.epubforge.ui.designsystem.component.SectionHeader
+import com.epubforge.ui.designsystem.component.TintedIcon
+import com.epubforge.ui.designsystem.icon.ForgeIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -74,60 +84,90 @@ import com.epubforge.ui.Fmt
 import com.epubforge.ui.app
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Detail screen frame: floating pill header with a back button; [content] gets the padding below the header. */
 @Composable
 internal fun SubScreen(title: String, onBack: () -> Unit, content: @Composable (Modifier) -> Unit) {
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text(title) },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-        )
-    }) { padding -> content(Modifier.padding(padding)) }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = { DetailTopBar(title, onBack) },
+    ) { padding -> content(Modifier.padding(padding)) }
 }
 
+/**
+ * A group of settings rows on one card. Rows inside (ListItem, [SwitchRow], [SliderRow]) take the card tone, so the
+ * group reads as one surface.
+ */
 @Composable
-fun MoreScreen(onNavigate: (String) -> Unit) {
-    val settings by LocalContext.current.app.settings.flow.collectAsStateWithLifecycle()
-    Scaffold { padding ->
-        Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    androidx.compose.ui.res.painterResource(R.drawable.ic_launcher_foreground), null,
-                    Modifier.size(96.dp), tint = MaterialTheme.colorScheme.primary,
-                )
-                Text("EpubForge", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            }
-            HorizontalDivider()
-            MoreItem(Icons.Filled.CloudSync, "Backup and sync",
-                when {
-                    settings.syncProvider != SyncProvider.OFF ->
-                        SyncProvider.name(settings.syncProvider) + " • " + if (settings.lastSync > 0) "synced " + Fmt.relativeDay(settings.lastSync).lowercase() else "not synced yet"
-                    settings.autoBackupDays > 0 -> "Automatic backups on"
-                    else -> "Backups, WebDAV and Supabase sync"
-                }) { onNavigate("sync") }
-            MoreItem(Icons.Filled.Settings, "Settings", "Appearance, request pacing, retries") { onNavigate("settings") }
-            MoreItem(Icons.Filled.Tune, "WebToEpub options", "Author notes, images, chapter limits and more") { onNavigate("options") }
-            MoreItem(Icons.Filled.Info, "About", "Versions and licenses") { onNavigate("about") }
+internal fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    AppCard(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
+        MaterialTheme(colorScheme = cs.copy(surface = cs.surfaceContainerLow)) {
+            Column(Modifier.padding(vertical = 8.dp), content = content)
         }
     }
 }
 
 @Composable
-private fun MoreItem(icon: ImageVector, title: String, subtitle: String?, onClick: () -> Unit) {
-    ListItem(
-        leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) },
-        headlineContent = { Text(title) },
-        supportingContent = if (subtitle != null) { { Text(subtitle) } } else null,
-        modifier = Modifier.clickable(onClick = onClick),
-    )
+fun MoreScreen(onNavigate: (String) -> Unit, onImport: () -> Unit) {
+    val context = LocalContext.current
+    val settings by context.app.settings.flow.collectAsStateWithLifecycle()
+    val updateState by context.app.updater.state.collectAsStateWithLifecycle()
+    ScreenScaffold(topBar = {
+        TabTopBar("More") {
+            PillIconButton(onClick = { onNavigate("about") }) { Icon(ForgeIcons.About, "About") }
+        }
+    }) { padding ->
+        Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            AppCard(Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp).fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    TintedIcon(ForgeIcons.Book, MaterialTheme.colorScheme.primary, size = 76.dp, iconSize = 42.dp)
+                    Spacer(Modifier.height(10.dp))
+                    Text("EpubForge", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "Version ${BuildConfig.VERSION_NAME}" + when (val u = updateState) {
+                            is com.epubforge.update.UpdateState.Available -> " · ${u.release.version} available"
+                            is com.epubforge.update.UpdateState.UpToDate -> " · up to date"
+                            else -> ""
+                        },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            SectionHeader("Library")
+            RowGroup(
+                Modifier.padding(horizontal = 16.dp),
+                rows = listOf(
+                    {
+                        IconRow(
+                            ForgeIcons.Sync, "Backup and sync",
+                            when {
+                                settings.syncProvider != SyncProvider.OFF ->
+                                    SyncProvider.name(settings.syncProvider) + " · " + if (settings.lastSync > 0) "synced " + Fmt.relativeDay(settings.lastSync).lowercase() else "not synced yet"
+                                settings.autoBackupDays > 0 -> "Automatic backups on"
+                                else -> "Backups, WebDAV and Supabase sync"
+                            },
+                            onClick = { onNavigate("sync") },
+                        )
+                    },
+                    { IconRow(ForgeIcons.Import, "Import a file", "EPUB, MOBI, AZW3, FB2, CBZ, PDF", onClick = onImport) },
+                ),
+            )
+            SectionHeader("App")
+            RowGroup(
+                Modifier.padding(horizontal = 16.dp),
+                rows = listOf(
+                    { IconRow(ForgeIcons.Settings, "Settings", "Appearance, request pacing, retries", onClick = { onNavigate("settings") }) },
+                    { IconRow(ForgeIcons.Options, "WebToEpub options", "Author notes, images, chapter limits", onClick = { onNavigate("options") }) },
+                    { IconRow(ForgeIcons.About, "About", "Updates, versions and licences", onClick = { onNavigate("about") }) },
+                ),
+            )
+        }
+    }
 }
 
 @Composable
 internal fun SectionTitle(text: String) {
-    Text(
-        text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp),
-    )
+    SectionHeader(text)
 }
 
 @Composable
@@ -135,8 +175,8 @@ internal fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onCha
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = if (subtitle != null) { { Text(subtitle) } } else null,
-        trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
-        modifier = Modifier.clickable { onChange(!checked) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
+        modifier = Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
     )
 }
 
@@ -169,62 +209,72 @@ fun SettingsScreen(onBack: () -> Unit) {
     fun update(block: (com.epubforge.data.AppSettings) -> com.epubforge.data.AppSettings) = scope.launch { app.settings.update(block) }
 
     SubScreen("Settings", onBack) { mod ->
-        Column(mod.verticalScroll(rememberScrollState())) {
+        Column(mod.verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
             SectionTitle("Appearance")
-            ListItem(
-                leadingContent = { Icon(Icons.Filled.Brightness6, null) },
-                headlineContent = { Text("Theme") },
-                supportingContent = { Text(listOf("Follow system", "Light", "Dark")[s.theme]) },
-                modifier = Modifier.clickable { themeDialog = true },
-            )
-            SwitchRow("Dynamic color", "Use colors from your wallpaper (Android 12+)", s.dynamicColor) { v -> update { it.copy(dynamicColor = v) } }
-            SwitchRow("Pure black dark mode", "Better for OLED screens", s.pureBlack) { v -> update { it.copy(pureBlack = v) } }
+            SettingsCard {
+                ListItem(
+                    leadingContent = { Icon(ForgeIcons.Settings, null, tint = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text("Theme") },
+                    supportingContent = { Text(listOf("Follow system", "Light", "Dark")[s.theme]) },
+                    modifier = Modifier.clickable { themeDialog = true },
+                )
+                SwitchRow("Wallpaper colours", "Colour the app from your wallpaper (Android 12+)", s.dynamicColor) { v -> update { it.copy(dynamicColor = v) } }
+                SwitchRow("Pure black dark mode", "Better for OLED screens", s.pureBlack) { v -> update { it.copy(pureBlack = v) } }
+            }
 
             SectionTitle("Downloading")
-            Text(
-                "Requests to each site are spaced out and retried politely. When a site asks you to verify you're " +
-                    "human, the page opens for you to complete, then downloading resumes.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            SliderRow("Royal Road delay between requests", s.royalRoadDelayMs, 500..10_000, 250, { "${"%.2f".format(it / 1000.0)} s" }) { v ->
-                update { it.copy(royalRoadDelayMs = v) }
+            SettingsCard {
+                Text(
+                    "Requests to each site are spaced out and retried politely. When a site asks you to verify you're " +
+                        "human, the page opens for you to complete, then downloading resumes.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                SliderRow("Royal Road delay between requests", s.royalRoadDelayMs, 500..10_000, 250, { "${"%.2f".format(it / 1000.0)} s" }) { v ->
+                    update { it.copy(royalRoadDelayMs = v) }
+                }
+                SliderRow("Other sites delay between requests", s.defaultDelayMs, 0..10_000, 250, { "${"%.2f".format(it / 1000.0)} s" }) { v ->
+                    update { it.copy(defaultDelayMs = v) }
+                }
+                SliderRow("Retries when rate limited", s.maxRetries, 0..10, 1, { "$it" }) { v -> update { it.copy(maxRetries = v) } }
             }
-            SliderRow("Other sites delay between requests", s.defaultDelayMs, 0..10_000, 250, { "${"%.2f".format(it / 1000.0)} s" }) { v ->
-                update { it.copy(defaultDelayMs = v) }
-            }
-            SliderRow("Retries when rate limited", s.maxRetries, 0..10, 1, { "$it" }) { v -> update { it.copy(maxRetries = v) } }
             SectionTitle("Download defaults")
-            Text(
-                "Used for stories you add from now on; change them per story on its page (⋮ → Download settings).",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            SwitchRow("Download images", null, s.includeImages) { v -> update { it.copy(includeImages = v) } }
-            SwitchRow("Include author's notes", null, s.includeAuthorNotes) { v -> update { it.copy(includeAuthorNotes = v) } }
-            SliderRow("Pause downloads after failures in a row", s.stopAfterFailures, 0..20, 1, { if (it == 0) "Never" else "$it" }) { v ->
-                update { it.copy(stopAfterFailures = v) }
+            SettingsCard {
+                Text(
+                    "Used for stories you add from now on; change them per story on its page (⋮ → Download settings).",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                SwitchRow("Download images", null, s.includeImages) { v -> update { it.copy(includeImages = v) } }
+                SwitchRow("Include author's notes", null, s.includeAuthorNotes) { v -> update { it.copy(includeAuthorNotes = v) } }
+                SliderRow("Pause downloads after failures in a row", s.stopAfterFailures, 0..20, 1, { if (it == 0) "Never" else "$it" }) { v ->
+                    update { it.copy(stopAfterFailures = v) }
+                }
             }
 
             SectionTitle("Library updates")
-            ListItem(
-                headlineContent = { Text("Check for new chapters") },
-                supportingContent = { Text(if (s.updateIntervalHours == 0) "Off" else "Every ${s.updateIntervalHours} hours") },
-                modifier = Modifier.clickable { intervalDialog = true },
-            )
-            SwitchRow("Download new chapters automatically", "New chapters are queued for offline reading", s.autoDownloadNew) { v ->
-                update { it.copy(autoDownloadNew = v) }
+            SettingsCard {
+                ListItem(
+                    headlineContent = { Text("Check for new chapters") },
+                    supportingContent = { Text(if (s.updateIntervalHours == 0) "Off" else "Every ${s.updateIntervalHours} hours") },
+                    modifier = Modifier.clickable { intervalDialog = true },
+                )
+                SwitchRow("Download new chapters automatically", "New chapters are queued for offline reading", s.autoDownloadNew) { v ->
+                    update { it.copy(autoDownloadNew = v) }
+                }
+                SwitchRow("Only on Wi-Fi", null, s.updateWifiOnly) { v -> update { it.copy(updateWifiOnly = v) } }
+                SwitchRow("Notify about new chapters", null, s.notifyNewChapters) { v -> update { it.copy(notifyNewChapters = v) } }
             }
-            SwitchRow("Only on Wi-Fi", null, s.updateWifiOnly) { v -> update { it.copy(updateWifiOnly = v) } }
-            SwitchRow("Notify about new chapters", null, s.notifyNewChapters) { v -> update { it.copy(notifyNewChapters = v) } }
 
             SectionTitle("Site data")
-            ListItem(
-                leadingContent = { Icon(Icons.Outlined.Cookie, null) },
-                headlineContent = { Text("Clear site cookies") },
-                supportingContent = { Text("Signs you out of sites and forgets verifications") },
-                modifier = Modifier.clickable { clearCookies = true },
-            )
+            SettingsCard {
+                ListItem(
+                    leadingContent = { Icon(ForgeIcons.Trash, null, tint = MaterialTheme.colorScheme.error) },
+                    headlineContent = { Text("Clear site cookies") },
+                    supportingContent = { Text("Signs you out of sites and forgets verifications") },
+                    modifier = Modifier.clickable { clearCookies = true },
+                )
+            }
         }
     }
 
@@ -325,7 +375,7 @@ fun AboutScreen(onBack: () -> Unit) {
         try { context.assets.open("w2e/w2e_commit.txt").bufferedReader().readText().trim() } catch (e: Exception) { "" }
     }
     SubScreen("About", onBack) { mod ->
-        Column(mod.verticalScroll(rememberScrollState())) {
+        Column(mod.verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 32.dp)) { SettingsCard {
             ListItem(headlineContent = { Text("Version") }, supportingContent = { Text(BuildConfig.VERSION_NAME) })
             val updater = context.app.updater
             if (updater.enabled) {
@@ -368,9 +418,9 @@ fun AboutScreen(onBack: () -> Unit) {
             )
             ListItem(
                 headlineContent = { Text("Design") },
-                supportingContent = { Text("Interface inspired by Mihon.") },
+                supportingContent = { Text("Interface inspired by Mihon; Odin design language with Material 3 Expressive. Outfit font (SIL OFL 1.1).") },
                 modifier = Modifier.clickable { BookActions.openUrl(context, "https://github.com/mihonapp/mihon") },
             )
-        }
+        } }
     }
 }
