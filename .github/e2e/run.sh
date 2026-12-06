@@ -94,9 +94,9 @@ read W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | tr 'x' ' '
 
 # 1. Add the story via share intent (like sharing a link from Chrome).
 adb shell am start -n $PKG/.ui.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "$URL"
-wait_for "Add to library" 60
+wait_for "Add" 60
 shot add_sheet
-tap "Add to library"
+tap "Add"
 sleep 2
 shot adding
 
@@ -106,7 +106,7 @@ sleep 3
 shot story_page
 
 # 3. Download the next 5 chapters from the toolbar menu.
-tap "Download"
+tap "Download chapters"
 sleep 1
 shot download_menu
 tap "Next 5 chapters" || tap "All chapters" || tap "Next chapter"
@@ -116,7 +116,7 @@ shot story_downloading
 # 4. Downloads tab shows the queue.
 adb shell input keyevent KEYCODE_BACK
 sleep 2
-tap "Downloads" last
+tap "Downloads(, [0-9]+)?" last
 sleep 5
 shot downloads_tab
 tap "Download settings and log" && { sleep 2; shot download_log_sheet; find_node "Copy log" >/dev/null && { adb shell input keyevent KEYCODE_BACK; sleep 1; }; }
@@ -165,13 +165,13 @@ reading_session() { # label: a page every 2 s for a minute
 measure library_idle
 
 # 6. Open the story from the library (first grid cell) and start reading.
-A shell input tap $((W * 17 / 100)) $((H * 19 / 100)); sleep 3
-wait_for "Start|Resume" 30 || cp "$OUT/ui.xml" "$OUT/ui_no_start.xml"
+A shell input tap $((W * 17 / 100)) $((H * 30 / 100)); sleep 3
+wait_for "Start reading|Resume.*" 30 || cp "$OUT/ui.xml" "$OUT/ui_no_start.xml"
 shot story_after_download
 # Is the story screen idle? Count frames drawn over 5 quiet seconds.
 A shell dumpsys gfxinfo $PKG reset >/dev/null; sleep 5
 log "story screen frames in 5s idle: $(A shell dumpsys gfxinfo $PKG | grep -m1 'Total frames rendered' | tr -d '\r')"
-tap "Start|Resume" || { A shell input tap $((W * 83 / 100)) $((H * 90 / 100)); log "tapped FAB position"; }
+tap "Start reading|Resume.*" || { A shell input tap $((W * 83 / 100)) $((H * 90 / 100)); log "tapped FAB position"; }
 sleep 8
 shot reader_open
 bounds_of() { dump; python3 - "$1" "$OUT/ui.xml" <<'PY'
@@ -206,8 +206,7 @@ adb shell input keyevent KEYCODE_BACK; sleep 3
 shot story_after_reading
 
 # 7. Export an EPUB.
-tap "More" || A shell input tap $((W * 93 / 100)) $((H * 9 / 100)); sleep 1
-shot overflow_menu
+shot story_hero
 tap "Export EPUB" && sleep 2
 shot export_dialog
 tap "Export"
@@ -230,8 +229,8 @@ open_backup_screen() {
   tap "More" last; sleep 1
   tap "Backup and sync"; sleep 2
 }
-type_into() { # label regex, text
-  tap "$1" && { A shell input text "$2"; sleep 0.5; }
+type_into() { # label regex, text; closes the keyboard afterwards so the next field is on screen
+  tap "$1" && { A shell input text "$2"; sleep 0.5; A shell input keyevent KEYCODE_BACK; sleep 1; }
 }
 connect_webdav() {
   open_backup_screen
@@ -239,10 +238,10 @@ connect_webdav() {
   type_into "Server address" "http://10.0.2.2:8090/"
   type_into "Username" "tester"
   type_into "Password or app password" "secret"
-  A shell input keyevent KEYCODE_BACK; sleep 1   # hide the keyboard, which covers the button
   shot "webdav_form_$1"
   tap "Connect"
   wait_for "Sync now" 60 && sleep 4
+  A logcat -d -s EpubForgeSync:* | tail -8 | while read -r l; do log "sync log: ${l:0:220}"; done
   shot "webdav_connected_$1"
 }
 to_tabs() { # back out of sub-screens to the main tabs
@@ -252,7 +251,7 @@ to_tabs() { # back out of sub-screens to the main tabs
 library_story() { # open the first story from the library
   to_tabs
   tap "Library" last; sleep 2
-  A shell input tap $((W * 17 / 100)) $((H * 19 / 100)); sleep 4
+  A shell input tap $((W * 17 / 100)) $((H * 30 / 100)); sleep 4
 }
 e2e_log() { A logcat -d -s E2E:I | grep -E "OK|FAILED" | tail -1; }
 
@@ -317,7 +316,7 @@ open_book() { # title regex
   to_tabs; tap "Library" last; sleep 2
   tap "$1" && sleep 3
   shot "book_page_$2"
-  tap "Start|Resume" || A shell input tap $((W * 83 / 100)) $((H * 90 / 100))
+  tap "Start reading|Resume.*" || A shell input tap $((W * 83 / 100)) $((H * 90 / 100))
   sleep 8; shot "book_reader_$2"
   measure "reader_$2_idle"
   [ "$2" = epub ] && reading_session reader_epub_session

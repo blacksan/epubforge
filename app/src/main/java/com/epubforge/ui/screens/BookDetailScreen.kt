@@ -36,6 +36,15 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Arrangement
+import com.epubforge.ui.designsystem.component.AppCard
+import com.epubforge.ui.designsystem.component.PillIconButton
+import com.epubforge.ui.designsystem.component.StatusPill
+import com.epubforge.ui.designsystem.component.TintedIcon
+import com.epubforge.ui.designsystem.icon.ForgeIcons
+import com.epubforge.ui.designsystem.theme.AppTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -92,101 +101,107 @@ fun BookDetailScreen(story: Story, onBack: () -> Unit) {
         }
     }
 
+    val progress = book?.progress ?: 0f
+    val actionLabel = if (book?.read == true) "Read again" else if (progress > 0.001f) "Resume · ${(progress * 100).roundToInt()}%" else "Start reading"
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = {},
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = {
-                    Box {
-                        IconButton(onClick = { overflow = true }) { Icon(Icons.Filled.MoreVert, "More") }
-                        DropdownMenu(overflow, { overflow = false }) {
-                            if (present) DropdownMenuItem(text = { Text("Share file") }, onClick = {
-                                overflow = false
-                                BookActions.shareFile(context, file!!, BookFormats.mime(file.name), story.title)
-                            })
-                            DropdownMenuItem(text = { Text(if (present) "Replace file" else "Choose file") }, onClick = {
-                                overflow = false; attach.launch(BookFormats.mimeTypes)
-                            })
-                            DropdownMenuItem(text = { Text("Remove from library") }, onClick = { overflow = false; confirmRemove = true })
-                        }
+            DetailTopBar(story.title, onBack, subtitle = story.site.ifBlank { "Ebook" }) {
+                Box {
+                    PillIconButton(onClick = { overflow = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    DropdownMenu(overflow, { overflow = false }, shape = MaterialTheme.shapes.medium) {
+                        if (present) DropdownMenuItem(text = { Text("Share file") }, leadingIcon = { Icon(ForgeIcons.Share, null) }, onClick = {
+                            overflow = false
+                            BookActions.shareFile(context, file!!, BookFormats.mime(file.name), story.title)
+                        })
+                        DropdownMenuItem(text = { Text(if (present) "Replace file" else "Choose file") }, leadingIcon = { Icon(ForgeIcons.Folder, null) }, onClick = {
+                            overflow = false; attach.launch(BookFormats.mimeTypes)
+                        })
+                        DropdownMenuItem(
+                            text = { Text("Remove from library", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(ForgeIcons.Trash, null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { overflow = false; confirmRemove = true },
+                        )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-            )
-        },
-        floatingActionButton = {
-            if (present) ExtendedFloatingActionButton(
-                onClick = { context.startActivity(ReaderActivity.intent(context, story.id)) },
-                icon = { Icon(Icons.Filled.PlayArrow, null) },
-                text = { Text(if ((book?.progress ?: 0f) > 0.001f && book?.read != true) "Resume" else if (book?.read == true) "Read again" else "Start") },
-            )
+                }
+            }
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = padding.calculateBottomPadding() + 88.dp)) {
-            Box(Modifier.fillMaxWidth()) {
-                Box(Modifier.matchParentSize()) {
-                    val backdrop = Modifier.matchParentSize().alpha(0.35f)
-                    StoryCover(story, if (Build.VERSION.SDK_INT >= 31) backdrop.blur(18.dp) else backdrop.alpha(0.2f), RoundedCornerShape(0.dp))
-                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background))))
-                }
-                Row(Modifier.padding(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp, bottom = 12.dp)) {
-                    StoryCover(story, Modifier.width(100.dp).height(150.dp), RoundedCornerShape(8.dp))
-                    Spacer(Modifier.width(16.dp))
-                    Column(Modifier.align(Alignment.Bottom)) {
-                        Text(story.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(6.dp))
-                        if (story.author.isNotBlank()) MetaLine(Icons.Outlined.Person, story.author)
-                        MetaLine(Icons.Outlined.Description, story.site.ifBlank { "Ebook" } + if (present) " • " + Fmt.size(file!!.length()) else "")
-                        MetaLine(Icons.Outlined.Schedule, "Added ${Fmt.date(story.addedAt)}")
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 32.dp),
+        ) {
+            AppCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth()) {
+                Row(Modifier.padding(16.dp)) {
+                    StoryCover(story, Modifier.width(96.dp).height(144.dp), RoundedCornerShape(14.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(story.title, style = MaterialTheme.typography.titleLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                        if (story.author.isNotBlank()) Text(
+                            "by ${story.author}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+                        )
+                        FlowRowPills(
+                            listOfNotNull(
+                                story.site.ifBlank { "Ebook" } to MaterialTheme.colorScheme.primary,
+                                if (present) Fmt.size(file!!.length()) to MaterialTheme.colorScheme.onSurfaceVariant else null,
+                            ),
+                        )
+                        LinearProgressIndicator(
+                            progress = { if (book?.read == true) 1f else progress },
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(6.dp),
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            drawStopIndicator = {},
+                        )
+                        Text(
+                            when {
+                                book?.read == true -> "Finished"
+                                progress > 0.001f -> "${(progress * 100).roundToInt()}% read"
+                                else -> "Not started"
+                            } + (history?.let { h ->
+                                " · last read ${Fmt.relativeDay(h.readAt).lowercase()}" +
+                                    if (h.chapterTitle.isNotBlank() && h.chapterTitle != story.title) " · ${h.chapterTitle}" else ""
+                            } ?: ""),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
                     }
+                }
+                if (present) Button(
+                    onClick = { context.startActivity(ReaderActivity.intent(context, story.id)) },
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp).fillMaxWidth().heightIn(min = 52.dp),
+                ) {
+                    Icon(ForgeIcons.Read, null, Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(actionLabel)
                 }
             }
 
             if (!present) {
-                Card(
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("The book's file isn't on this device", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "It was imported on another device; your reading progress came across with sync. " +
-                                "Choose the same file here to read it.",
-                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
-                        )
-                        Button(onClick = { attach.launch(BookFormats.mimeTypes) }) { Text("Choose file") }
+                AppCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
+                        TintedIcon(ForgeIcons.Folder, AppTheme.extended.warning)
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("The book's file isn't on this device", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "It was imported on another device; your reading progress came across with sync. " +
+                                    "Choose the same file here to read it.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
+                            )
+                            Button(onClick = { attach.launch(BookFormats.mimeTypes) }) { Text("Choose file") }
+                        }
                     }
                 }
             }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) }
-
-            val progress = book?.progress ?: 0f
-            Column(Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.AutoMirrored.Filled.MenuBook, null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        when {
-                            book?.read == true -> "Finished"
-                            progress > 0.001f -> "${(progress * 100).roundToInt()}% read"
-                            else -> "Not started"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(progress = { if (book?.read == true) 1f else progress }, modifier = Modifier.fillMaxWidth())
-                history?.let { h ->
-                    Text(
-                        "Last read ${Fmt.relativeDay(h.readAt).lowercase()}" + if (h.chapterTitle.isNotBlank() && h.chapterTitle != story.title) " • ${h.chapterTitle}" else "",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
             if (story.description.isNotBlank()) Description(story.description)
             if (story.tags.isNotBlank()) Tags(story.tags)
+            Text(
+                "Added ${Fmt.date(story.addedAt)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
         }
     }
 

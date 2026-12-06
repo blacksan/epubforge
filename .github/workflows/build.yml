@@ -55,7 +55,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.11.1"
+          gradle-version: "9.3.1"
 
       - name: Restore signing key
         env:
@@ -72,7 +72,7 @@ jobs:
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: epubforge
-        run: gradle :app:testReleaseUnitTest :app:assembleRelease --stacktrace --no-daemon
+        run: gradle :app:testDebugUnitTest :app:assembleRelease --stacktrace --no-daemon
 
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk "EpubForge-${VERSION_NAME#v}.apk"

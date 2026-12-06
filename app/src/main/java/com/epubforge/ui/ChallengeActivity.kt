@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.epubforge.engine.Notifications
-import com.epubforge.ui.theme.EpubForgeTheme
+import com.epubforge.ui.designsystem.theme.AppTheme
 import kotlinx.coroutines.delay
 
 /** Shows a site's "are you human?" page in a real browser view so the user can pass it. */
@@ -98,7 +98,7 @@ class ChallengeActivity : ComponentActivity() {
                 finish()
             }
 
-            EpubForgeTheme(settings.theme, settings.dynamicColor, settings.pureBlack) {
+            AppTheme(settings.theme, settings.dynamicColor, settings.pureBlack) {
                 Scaffold(topBar = {
                     Column {
                         TopAppBar(

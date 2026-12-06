@@ -1,71 +1,23 @@
 package com.epubforge.ui.screens
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import com.epubforge.ui.designsystem.component.HeaderPullToRefresh
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.outlined.ArrowCircleDown
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.NewReleases
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -73,18 +25,50 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.epubforge.data.Story
 import com.epubforge.engine.DownloadState
 import com.epubforge.reader.ReaderActivity
 import com.epubforge.ui.ChallengeActivity
-import com.epubforge.ui.EmptyState
 import com.epubforge.ui.Fmt
 import com.epubforge.ui.StoryCover
 import com.epubforge.ui.app
+import com.epubforge.ui.designsystem.component.AppCard
+import com.epubforge.ui.designsystem.component.BrandMark
+import com.epubforge.ui.designsystem.component.CardRows
+import com.epubforge.ui.designsystem.component.DangerButton
+import com.epubforge.ui.designsystem.component.EmptyState
+import com.epubforge.ui.designsystem.component.LoadingSpinner
+import com.epubforge.ui.designsystem.component.OverlineLabel
+import com.epubforge.ui.designsystem.component.PillIconButton
+import com.epubforge.ui.designsystem.component.PillTitle
+import com.epubforge.ui.designsystem.component.PillTopBar
+import com.epubforge.ui.designsystem.component.ScreenScaffold
+import com.epubforge.ui.designsystem.component.SectionHeader
+import com.epubforge.ui.designsystem.component.TintedIcon
+import com.epubforge.ui.designsystem.component.successColor
+import com.epubforge.ui.designsystem.component.tonalButtonColors
+import com.epubforge.ui.designsystem.icon.ForgeIcons
+import com.epubforge.ui.designsystem.theme.AppTheme
 import kotlinx.coroutines.launch
+
+/** Header of the tab screens: brand mark, centred title and subtitle, one round action. */
+@Composable
+internal fun TabTopBar(title: String, subtitle: String? = null, action: @Composable RowScope.() -> Unit = {}) {
+    PillTopBar(center = { PillTitle(title, subtitle = subtitle) }, navigation = { BrandMark() }, actions = action)
+}
+
+/** Header of the detail screens: back button, centred title, optional actions. */
+@Composable
+internal fun DetailTopBar(title: String, onBack: () -> Unit, subtitle: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
+    PillTopBar(
+        center = { PillTitle(title, subtitle = subtitle) },
+        navigation = { com.epubforge.ui.designsystem.component.PillBackButton(onBack) },
+        actions = actions,
+    )
+}
 
 /** Mihon's Updates tab: newly found chapters across the library. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,65 +83,59 @@ fun UpdatesScreen(onOpenStory: (String) -> Unit) {
     val dl by app.downloads.states.collectAsStateWithLifecycle()
     val progress by app.updates.progress.collectAsStateWithLifecycle()
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = {
-                Column {
-                    Text("Updates")
-                    if (progress.running) Text(
-                        "Checking ${progress.current}", style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            },
-            actions = {
-                IconButton(onClick = { app.scope.launch { app.updates.check() } }, enabled = !progress.running) {
-                    Icon(Icons.Filled.Refresh, "Update library")
-                }
-            },
-        )
+    ScreenScaffold(topBar = {
+        TabTopBar(
+            "Updates",
+            subtitle = if (progress.running) "Checking ${progress.current}" else updates?.size?.takeIf { it > 0 }?.let { "$it new chapter${if (it == 1) "" else "s"}" },
+        ) {
+            PillIconButton(onClick = { app.scope.launch { app.updates.check() } }) {
+                Icon(Icons.Filled.Refresh, "Update library")
+            }
+        }
     }) { padding ->
-        PullToRefreshBox(
+        HeaderPullToRefresh(
+            topPadding = padding.calculateTopPadding(),
             isRefreshing = progress.running,
             onRefresh = { app.scope.launch { app.updates.check() } },
-            modifier = Modifier.padding(padding).fillMaxSize(),
+            modifier = Modifier.fillMaxSize(),
         ) {
             val list = updates
             when {
                 list == null -> Unit
                 list.isEmpty() -> EmptyState(
-                    Icons.Outlined.NewReleases, "No recent updates",
+                    ForgeIcons.Updates, "No recent updates",
                     "New chapters found when your library is checked appear here. Pull down to check now.",
+                    Modifier.padding(padding),
                 )
                 else -> {
                     val groups = remember(list) { list.groupBy { Fmt.relativeDay(it.chapter.fetchedAt) } }
-                    LazyColumn(Modifier.fillMaxSize()) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                         groups.forEach { (day, entries) ->
-                            item(key = "h-$day") { DayHeader(day) }
-                            items(entries, key = { it.chapter.storyId + it.chapter.url }) { u ->
-                                val c = u.chapter
-                                val story = byId[c.storyId]
-                                val state = dl[app.downloads.key(c.storyId, c.url)]
-                                Row(
-                                    Modifier.fillMaxWidth().clickable {
-                                        if (c.downloaded) context.startActivity(ReaderActivity.intent(context, c.storyId, c.url))
-                                        else onOpenStory(c.storyId)
-                                    }.padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (story != null) StoryCover(story, Modifier.width(40.dp).aspectRatio(2f / 3f).clickable { onOpenStory(c.storyId) })
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f).alpha(if (c.read) 0.45f else 1f)) {
-                                        Text(u.storyTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(c.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    when {
-                                        c.downloaded -> Icon(Icons.Filled.CheckCircle, "Downloaded", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp))
-                                        state?.status == DownloadState.Status.Error -> Icon(Icons.Filled.Error, "Failed", tint = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
-                                        state != null -> CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp), strokeWidth = 2.5.dp)
-                                        else -> IconButton(onClick = { scope.launch { app.downloads.enqueue(c.storyId, listOf(c.url)) } }) {
-                                            Icon(Icons.Outlined.ArrowCircleDown, "Download chapter")
+                            item(key = "h-$day") { SectionHeader(day) }
+                            itemsIndexed(entries, key = { _, u -> u.chapter.storyId + u.chapter.url }) { i, u ->
+                                CardSegment(i, entries.size) {
+                                    val c = u.chapter
+                                    val story = byId[c.storyId]
+                                    val state = dl[app.downloads.key(c.storyId, c.url)]
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable {
+                                            if (c.downloaded) context.startActivity(ReaderActivity.intent(context, c.storyId, c.url))
+                                            else onOpenStory(c.storyId)
+                                        }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (story != null) StoryCover(story, Modifier.width(40.dp).aspectRatio(2f / 3f).clickable { onOpenStory(c.storyId) })
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f).alpha(if (c.read) 0.5f else 1f)) {
+                                            Text(u.storyTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(c.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
+                                        ChapterState(
+                                            downloaded = c.downloaded,
+                                            failed = state?.status == DownloadState.Status.Error,
+                                            busy = state != null,
+                                            onDownload = { scope.launch { app.downloads.enqueue(c.storyId, listOf(c.url)) } },
+                                        )
                                     }
                                 }
                             }
@@ -169,16 +147,25 @@ fun UpdatesScreen(onOpenStory: (String) -> Unit) {
     }
 }
 
+/** Trailing state of a chapter row: done tick, failure, a loading indicator, or a round download button. */
 @Composable
-private fun DayHeader(day: String) {
-    Text(
-        day, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
-    )
+internal fun ChapterState(downloaded: Boolean, failed: Boolean, busy: Boolean, onDownload: () -> Unit) {
+    when {
+        downloaded -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Icon(ForgeIcons.Check, "Downloaded", tint = successColor, modifier = Modifier.size(24.dp))
+        }
+        failed -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Error, "Failed", tint = MaterialTheme.colorScheme.error)
+        }
+        busy -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { LoadingSpinner(Modifier.size(36.dp)) }
+        else -> IconButton(
+            onClick = onDownload,
+            colors = IconButtonDefaults.iconButtonColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), contentColor = MaterialTheme.colorScheme.primary),
+        ) { Icon(ForgeIcons.Downloads, "Download chapter", Modifier.size(20.dp)) }
+    }
 }
 
 /** Mihon's History tab: the last chapter read in each story. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryScreen(onOpenStory: (String) -> Unit) {
     val context = LocalContext.current
@@ -189,45 +176,47 @@ fun HistoryScreen(onOpenStory: (String) -> Unit) {
     val byId = remember(stories) { stories.associate { it.story.id to it.story } }
     var confirmClear by remember { mutableStateOf(false) }
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text("History") },
-            actions = {
-                if (!history.isNullOrEmpty()) IconButton(onClick = { confirmClear = true }) { Icon(Icons.Filled.DeleteSweep, "Clear history") }
-            },
-        )
+    ScreenScaffold(topBar = {
+        TabTopBar("History") {
+            if (!history.isNullOrEmpty()) PillIconButton(onClick = { confirmClear = true }) { Icon(ForgeIcons.Trash, "Clear history") }
+        }
     }) { padding ->
         val list = history
         when {
             list == null -> Unit
-            list.isEmpty() -> EmptyState(Icons.Outlined.History, "Nothing read yet", "Chapters you read show up here so you can jump back in.", Modifier.padding(padding))
+            list.isEmpty() -> EmptyState(ForgeIcons.History, "Nothing read yet", "Chapters you read show up here so you can jump back in.", Modifier.padding(padding))
             else -> {
                 val groups = remember(list) { list.groupBy { Fmt.relativeDay(it.entry.readAt) } }
-                LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                     groups.forEach { (day, entries) ->
-                        item(key = "h-$day") { DayHeader(day) }
-                        items(entries, key = { it.entry.storyId }) { h ->
-                            val story = byId[h.entry.storyId]
-                            Row(
-                                Modifier.fillMaxWidth().clickable {
-                                    context.startActivity(ReaderActivity.intent(context, h.entry.storyId, null))
-                                }.padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (story != null) StoryCover(story, Modifier.width(48.dp).aspectRatio(2f / 3f).clickable { onOpenStory(h.entry.storyId) })
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(h.storyTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        "${h.entry.chapterTitle} • ${Fmt.time(h.entry.readAt)}", style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                IconButton(onClick = { scope.launch { app.db.history().delete(h.entry.storyId) } }) {
-                                    Icon(Icons.Filled.Delete, "Remove from history")
-                                }
-                                IconButton(onClick = { context.startActivity(ReaderActivity.intent(context, h.entry.storyId, null)) }) {
-                                    Icon(Icons.Filled.PlayArrow, "Resume")
+                        item(key = "h-$day") { SectionHeader(day) }
+                        itemsIndexed(entries, key = { _, h -> "h-" + h.entry.storyId }) { i, h ->
+                            CardSegment(i, entries.size) {
+                                val story = byId[h.entry.storyId]
+                                Row(
+                                    Modifier.fillMaxWidth().clickable {
+                                        context.startActivity(ReaderActivity.intent(context, h.entry.storyId, null))
+                                    }.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (story != null) StoryCover(story, Modifier.width(44.dp).aspectRatio(2f / 3f).clickable { onOpenStory(h.entry.storyId) })
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(h.storyTitle, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            "${h.entry.chapterTitle} · ${Fmt.time(h.entry.readAt)}", style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(onClick = { scope.launch { app.db.history().delete(h.entry.storyId) } }) {
+                                        Icon(Icons.Filled.Close, "Remove from history", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    IconButton(
+                                        onClick = { context.startActivity(ReaderActivity.intent(context, h.entry.storyId, null)) },
+                                        colors = IconButtonDefaults.iconButtonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
+                                    ) {
+                                        Icon(ForgeIcons.Read, "Resume")
+                                    }
                                 }
                             }
                         }
@@ -246,7 +235,6 @@ fun HistoryScreen(onOpenStory: (String) -> Unit) {
 }
 
 /** Download queue, grouped by story, with live status (Mihon's download queue). */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadsScreen(onOpenStory: (String) -> Unit) {
     val context = LocalContext.current
@@ -269,116 +257,129 @@ fun DownloadsScreen(onOpenStory: (String) -> Unit) {
         ids.forEach { id -> app.db.chapters().list(id).forEach { map[app.downloads.key(id, it.url)] = it.title } }
         titles.value = map
     }
+    val groups = queue.groupBy { it.storyId }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Downloads")
-                        if (queue.isNotEmpty()) Text(
-                            "${queue.size} chapter${if (queue.size == 1) "" else "s"} queued",
-                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                actions = {
-                    if (queue.isNotEmpty()) Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
-                        DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Retry failed") }, onClick = { menu = false; app.downloads.retryFailed() })
-                            DropdownMenuItem(text = { Text("Cancel all") }, onClick = { menu = false; scope.launch { app.downloads.clear() } })
-                        }
-                    }
-                },
-            )
-        },
-        floatingActionButton = {
-            if (queue.isNotEmpty()) {
-                val paused = status.paused || app.downloads.isPaused
-                ExtendedFloatingActionButton(
-                    onClick = { if (paused || !status.running) app.downloads.resume() else app.downloads.pause() },
-                    icon = { Icon(if (paused || !status.running) Icons.Filled.PlayArrow else Icons.Filled.Pause, null) },
-                    text = { Text(if (paused || !status.running) "Resume" else "Pause") },
-                )
+    ScreenScaffold(topBar = {
+        TabTopBar(
+            "Downloads",
+            subtitle = if (queue.isEmpty()) null else "${groups.size} ${if (groups.size == 1) "story" else "stories"} · ${queue.size} chapter${if (queue.size == 1) "" else "s"} left",
+        ) {
+            if (queue.isNotEmpty()) Box {
+                PillIconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Retry failed") }, onClick = { menu = false; app.downloads.retryFailed() })
+                    DropdownMenuItem(text = { Text("Cancel all") }, onClick = { menu = false; scope.launch { app.downloads.clear() } })
+                }
             }
-        },
-    ) { padding ->
+        }
+    }) { padding ->
         if (queue.isEmpty()) {
             EmptyState(
-                Icons.Outlined.Download, "No downloads",
+                ForgeIcons.Downloads, "No downloads",
                 "Download chapters from a story's page. They're saved on your phone for reading offline.",
                 Modifier.padding(padding),
             )
-            return@Scaffold
+            return@ScreenScaffold
         }
-        val groups = queue.groupBy { it.storyId }
-        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+        val paused = status.paused || app.downloads.isPaused || !status.running
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+            item(key = "summary") {
+                AppCard(Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp).fillMaxWidth()) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (paused) TintedIcon(ForgeIcons.Downloads, MaterialTheme.colorScheme.primary, size = 64.dp, iconSize = 32.dp)
+                        else LoadingSpinner(Modifier.size(64.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            OverlineLabel(if (paused) "Paused" else "Downloading")
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text("${queue.size}", style = MaterialTheme.typography.headlineLarge)
+                                Text(
+                                    " chapter${if (queue.size == 1) "" else "s"} left", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp),
+                                )
+                            }
+                            if (status.message.isNotBlank()) Text(
+                                status.message, style = MaterialTheme.typography.bodySmall,
+                                color = if (status.paused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = { if (paused) app.downloads.resume() else app.downloads.pause() },
+                            colors = if (paused) ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) else tonalButtonColors(),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) { Text(if (paused) "Resume" else "Pause") }
+                        DangerButton(onClick = { scope.launch { app.downloads.clear() } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Cancel all") }
+                    }
+                }
+            }
             challenge?.let { c ->
                 item(key = "challenge") {
-                    Card(
-                        Modifier.fillMaxWidth().padding(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-                    ) {
+                    val warn = AppTheme.extended.warning
+                    AppCard(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).fillMaxWidth()) {
                         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.VerifiedUser, null)
+                            TintedIcon(ForgeIcons.Globe, warn)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("Verification needed", style = MaterialTheme.typography.titleSmall)
-                                Text("${c.host} wants to check you're human.", style = MaterialTheme.typography.bodySmall)
+                                Text("${c.host} wants to check you're human.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            FilledTonalButton(onClick = { context.startActivity(ChallengeActivity.intent(context)) }) { Text("Open") }
+                            Button(
+                                onClick = { context.startActivity(ChallengeActivity.intent(context)) },
+                                colors = ButtonDefaults.buttonColors(containerColor = warn, contentColor = AppTheme.extended.onWarning),
+                            ) { Text("Open") }
                         }
                     }
                 }
             }
-            if (status.message.isNotBlank()) item(key = "status") {
-                Text(
-                    status.message, style = MaterialTheme.typography.bodySmall,
-                    color = if (status.paused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
+            item(key = "qh") { SectionHeader("Queue") }
             groups.forEach { (storyId, items) ->
                 val story = storyById[storyId]
                 item(key = "s-$storyId") {
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onOpenStory(storyId) }.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (story != null) StoryCover(story, Modifier.width(32.dp).aspectRatio(2f / 3f))
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(story?.title ?: "Story", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${items.size} queued", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    AppCard(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp).fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onOpenStory(storyId) }.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (story != null) StoryCover(story, Modifier.width(40.dp).aspectRatio(2f / 3f))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(story?.title ?: "Story", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${items.size} queued", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { settingsFor = story }) { Icon(Icons.Filled.MoreVert, "Download settings and log") }
                         }
-                        IconButton(onClick = { settingsFor = story }) { Icon(Icons.Filled.MoreVert, "Download settings and log") }
-                    }
-                }
-                items(items, key = { it.storyId + it.chapterUrl }) { q ->
-                    val k = app.downloads.key(q.storyId, q.chapterUrl)
-                    val st = states[k]
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 58.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                            Text(titles.value[k] ?: q.chapterUrl, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            when (st?.status) {
-                                DownloadState.Status.Downloading -> {
-                                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp, end = 8.dp))
+                        items.take(MAX_ROWS_PER_STORY).forEach { q ->
+                            val k = app.downloads.key(q.storyId, q.chapterUrl)
+                            val st = states[k]
+                            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                    Text(titles.value[k] ?: q.chapterUrl, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    when (st?.status) {
+                                        DownloadState.Status.Downloading -> LinearWavyProgressIndicatorOrPlain(Modifier.fillMaxWidth().padding(top = 6.dp, end = 8.dp))
+                                        DownloadState.Status.Error -> Text(
+                                            st.message.ifBlank { "Failed" }, style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        )
+                                        else -> Text("Queued", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
-                                DownloadState.Status.Error -> Text(
-                                    st.message.ifBlank { "Failed" }, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                )
-                                else -> Text("Queued", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (st?.status == DownloadState.Status.Error) {
+                                    IconButton(onClick = { app.downloads.retryFailed(q.storyId) }) { Icon(Icons.Filled.Refresh, "Retry") }
+                                }
+                                IconButton(onClick = { scope.launch { app.downloads.cancel(q.storyId, q.chapterUrl) } }) { Icon(Icons.Filled.Close, "Cancel") }
                             }
                         }
-                        if (st?.status == DownloadState.Status.Error) {
-                            IconButton(onClick = { app.downloads.retryFailed(q.storyId) }) { Icon(Icons.Filled.Refresh, "Retry") }
+                        if (items.size > MAX_ROWS_PER_STORY) {
+                            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            Text(
+                                "and ${items.size - MAX_ROWS_PER_STORY} more", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
+                            )
                         }
-                        IconButton(onClick = { scope.launch { app.downloads.cancel(q.storyId, q.chapterUrl) } }) { Icon(Icons.Filled.Close, "Cancel") }
                     }
                 }
             }
@@ -386,6 +387,15 @@ fun DownloadsScreen(onOpenStory: (String) -> Unit) {
     }
 
     settingsFor?.let { s -> QueueStorySheet(s) { settingsFor = null } }
+}
+
+/** Rows shown per story in the queue; a story with hundreds of queued chapters shows a count for the rest. */
+private const val MAX_ROWS_PER_STORY = 25
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LinearWavyProgressIndicatorOrPlain(modifier: Modifier) {
+    LinearWavyProgressIndicator(modifier)
 }
 
 /** Per-story sheet on the Downloads tab: options in use, actions and the download log. */
@@ -402,7 +412,7 @@ private fun QueueStorySheet(story: Story, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             Text(story.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height4())
+            Spacer(Modifier.height(8.dp))
             Line("Images", if (story.downloadImages) "Downloaded" else "Skipped")
             Line("Author's notes", if (story.includeAuthorNotes) "Included" else "Removed")
             Line(
@@ -415,9 +425,9 @@ private fun QueueStorySheet(story: Story, onDismiss: () -> Unit) {
                 "Change these on the story's page (⋮ → Download settings).",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { scope.launch { app.downloads.moveToTop(story.id) }; onDismiss() }) { Text("Move to top") }
-                TextButton(onClick = { scope.launch { app.downloads.cancelStory(story.id) }; onDismiss() }) { Text("Cancel all") }
+            Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { scope.launch { app.downloads.moveToTop(story.id) }; onDismiss() }, colors = tonalButtonColors()) { Text("Move to top") }
+                DangerButton(onClick = { scope.launch { app.downloads.cancelStory(story.id) }; onDismiss() }) { Text("Cancel all") }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Log", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -434,8 +444,8 @@ private fun QueueStorySheet(story: Story, onDismiss: () -> Unit) {
             LaunchedEffect(log.size) { scroll.scrollTo(scroll.maxValue) }
             Box(
                 Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 320.dp)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(8.dp))
-                    .padding(8.dp).verticalScroll(scroll)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small)
+                    .padding(12.dp).verticalScroll(scroll)
             ) {
                 Text(log.ifEmpty { listOf("No log entries yet.") }.joinToString("\n"), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
             }
@@ -451,4 +461,3 @@ private fun Line(label: String, value: String) {
     }
 }
 
-private fun Modifier.height4() = this.then(Modifier.padding(top = 4.dp))

@@ -133,9 +133,11 @@ class SyncManager(private val app: App) {
                 runSync(backend)
                 app.settings.update { it.copy(lastSync = System.currentTimeMillis(), lastSyncError = "") }
                 _state.value = SyncState.Idle
+                android.util.Log.i(TAG, "sync done with ${backend.label}")
                 Result.success(Unit)
             } catch (e: Exception) {
                 val msg = e.message ?: e.javaClass.simpleName
+                android.util.Log.w(TAG, "sync failed: $msg", e)
                 app.settings.update { it.copy(lastSyncError = msg) }
                 _state.value = SyncState.Error(msg)
                 Result.failure(e)
@@ -168,12 +170,14 @@ class SyncManager(private val app: App) {
     suspend fun connect(): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val b = backend() ?: return@withContext Result.success(Unit)
+            android.util.Log.i(TAG, "connecting to ${b.label}")
             _state.value = SyncState.Running("Checking ${b.label}")
             b.check()
             _state.value = SyncState.Idle
             schedulePeriodic()
             syncNow()
         } catch (e: Exception) {
+            android.util.Log.w(TAG, "connect failed: ${e.message}", e)
             _state.value = SyncState.Error(e.message ?: "Could not connect")
             Result.failure(e)
         }
@@ -191,6 +195,8 @@ class SyncManager(private val app: App) {
         _state.value = SyncState.Idle
     }
 }
+
+private const val TAG = "EpubForgeSync"
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {

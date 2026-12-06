@@ -26,7 +26,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import com.epubforge.ui.designsystem.component.LoadingSpinner
+import com.epubforge.ui.designsystem.theme.FieldShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -118,153 +120,163 @@ fun SyncScreen(onBack: () -> Unit) {
 
             // ================= Sync
             SectionTitle("Sync between devices")
-            Text(
-                "Keeps your library, chapter lists, reading progress and history the same on every device. " +
-                    "Downloaded chapters stay on each device. Pick a service you control; EpubForge has no server of its own.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            Spacer(Modifier.height(12.dp))
-            val options = listOf(SyncProvider.OFF to "Off", SyncProvider.WEBDAV to "WebDAV", SyncProvider.SUPABASE to "Supabase")
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                options.forEachIndexed { i, (p, label) ->
-                    SegmentedButton(
-                        selected = choice == p,
-                        onClick = {
-                            formError = null
-                            if (p == SyncProvider.OFF && s.syncProvider != SyncProvider.OFF) {
-                                scope.launch { app.sync.disconnect() }
+            SettingsCard {
+                Text(
+                    "Keeps your library, chapter lists, reading progress and history the same on every device. " +
+                        "Downloaded chapters stay on each device. Pick a service you control; EpubForge has no server of its own.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Spacer(Modifier.height(12.dp))
+                val options = listOf(SyncProvider.OFF to "Off", SyncProvider.WEBDAV to "WebDAV", SyncProvider.SUPABASE to "Supabase")
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    options.forEachIndexed { i, (p, label) ->
+                        SegmentedButton(
+                            selected = choice == p,
+                            onClick = {
+                                formError = null
+                                if (p == SyncProvider.OFF && s.syncProvider != SyncProvider.OFF) {
+                                    scope.launch { app.sync.disconnect() }
+                                }
+                                choice = p
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(i, options.size),
+                        ) { Text(label) }
+                    }
+                }
+
+                val connected = s.syncProvider != SyncProvider.OFF && s.syncProvider == choice
+                if (connected) {
+                    SyncStatusCard(
+                        title = SyncProvider.name(s.syncProvider),
+                        account = if (s.syncProvider == SyncProvider.WEBDAV) "${s.webdavUser.ifBlank { "anonymous" }} • ${Uri.parse(s.webdavUrl).host ?: s.webdavUrl}"
+                        else s.supabaseEmail + " • " + (Uri.parse(s.supabaseUrl).host ?: s.supabaseUrl),
+                        state = state,
+                        lastSync = s.lastSync,
+                        lastError = s.lastSyncError,
+                        onSync = { scope.launch { app.sync.syncNow() } },
+                        onDisconnect = { scope.launch { app.sync.disconnect(); choice = SyncProvider.OFF } },
+                    )
+                    SwitchRow("Automatic sync", "After changes and every 6 hours", s.autoSync) { v -> scope.launch { app.settings.update { it.copy(autoSync = v) } } }
+                    SwitchRow("Sync on Wi-Fi only", null, s.syncWifiOnly) { v -> scope.launch { app.settings.update { it.copy(syncWifiOnly = v) } } }
+                } else when (choice) {
+                    SyncProvider.WEBDAV -> WebDavForm(
+                        initialUrl = s.webdavUrl, initialUser = s.webdavUser, busy = busy, error = formError,
+                        onConnect = { url, user, pass ->
+                            busy = true; formError = null
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { WebDavBackend(app.sync.http, url, user, pass).check() }
+                                    app.secrets.webdavPassword = pass
+                                    app.settings.update { it.copy(syncProvider = SyncProvider.WEBDAV, webdavUrl = url.trim(), webdavUser = user.trim(), lastSyncError = "") }
+                                    app.sync.connect()
+                                } catch (e: Exception) {
+                                    android.util.Log.w("EpubForgeSync", "WebDAV check failed: ${e.message}")
+                                    formError = e.message ?: "Couldn't connect"
+                                }
+                                busy = false
                             }
-                            choice = p
                         },
-                        shape = SegmentedButtonDefaults.itemShape(i, options.size),
-                    ) { Text(label) }
+                    )
+                    SyncProvider.SUPABASE -> SupabaseForm(
+                        initialUrl = s.supabaseUrl, initialKey = s.supabaseKey, initialEmail = s.supabaseEmail, busy = busy, error = formError, notice = notice,
+                        onSubmit = { url, key, email, pass, create ->
+                            busy = true; formError = null; notice = null
+                            scope.launch {
+                                try {
+                                    val client = app.sync.supabaseClient(url, key)
+                                    val session = withContext(Dispatchers.IO) {
+                                        if (create) client.signUp(email.trim(), pass) else client.signIn(email.trim(), pass)
+                                    }
+                                    if (session == null) {
+                                        notice = "Account created. Confirm it from the email Supabase sent, then sign in here."
+                                    } else {
+                                        app.sync.storeSession(session)
+                                        app.settings.update {
+                                            it.copy(syncProvider = SyncProvider.SUPABASE, supabaseUrl = client.url, supabaseKey = key.trim(), supabaseEmail = session.email, lastSyncError = "")
+                                        }
+                                        app.sync.connect().onFailure { e -> formError = e.message }
+                                    }
+                                } catch (e: Exception) {
+                                    formError = e.message ?: "Sign-in failed"
+                                }
+                                busy = false
+                            }
+                        },
+                    )
+                    else -> Unit
                 }
             }
 
-            val connected = s.syncProvider != SyncProvider.OFF && s.syncProvider == choice
-            if (connected) {
-                SyncStatusCard(
-                    title = SyncProvider.name(s.syncProvider),
-                    account = if (s.syncProvider == SyncProvider.WEBDAV) "${s.webdavUser.ifBlank { "anonymous" }} • ${Uri.parse(s.webdavUrl).host ?: s.webdavUrl}"
-                    else s.supabaseEmail + " • " + (Uri.parse(s.supabaseUrl).host ?: s.supabaseUrl),
-                    state = state,
-                    lastSync = s.lastSync,
-                    lastError = s.lastSyncError,
-                    onSync = { scope.launch { app.sync.syncNow() } },
-                    onDisconnect = { scope.launch { app.sync.disconnect(); choice = SyncProvider.OFF } },
-                )
-                SwitchRow("Automatic sync", "After changes and every 6 hours", s.autoSync) { v -> scope.launch { app.settings.update { it.copy(autoSync = v) } } }
-                SwitchRow("Sync on Wi-Fi only", null, s.syncWifiOnly) { v -> scope.launch { app.settings.update { it.copy(syncWifiOnly = v) } } }
-            } else when (choice) {
-                SyncProvider.WEBDAV -> WebDavForm(
-                    initialUrl = s.webdavUrl, initialUser = s.webdavUser, busy = busy, error = formError,
-                    onConnect = { url, user, pass ->
-                        busy = true; formError = null
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) { WebDavBackend(app.sync.http, url, user, pass).check() }
-                                app.secrets.webdavPassword = pass
-                                app.settings.update { it.copy(syncProvider = SyncProvider.WEBDAV, webdavUrl = url.trim(), webdavUser = user.trim(), lastSyncError = "") }
-                                app.sync.connect()
-                            } catch (e: Exception) {
-                                formError = e.message ?: "Couldn't connect"
-                            }
-                            busy = false
-                        }
-                    },
-                )
-                SyncProvider.SUPABASE -> SupabaseForm(
-                    initialUrl = s.supabaseUrl, initialKey = s.supabaseKey, initialEmail = s.supabaseEmail, busy = busy, error = formError, notice = notice,
-                    onSubmit = { url, key, email, pass, create ->
-                        busy = true; formError = null; notice = null
-                        scope.launch {
-                            try {
-                                val client = app.sync.supabaseClient(url, key)
-                                val session = withContext(Dispatchers.IO) {
-                                    if (create) client.signUp(email.trim(), pass) else client.signIn(email.trim(), pass)
-                                }
-                                if (session == null) {
-                                    notice = "Account created. Confirm it from the email Supabase sent, then sign in here."
-                                } else {
-                                    app.sync.storeSession(session)
-                                    app.settings.update {
-                                        it.copy(syncProvider = SyncProvider.SUPABASE, supabaseUrl = client.url, supabaseKey = key.trim(), supabaseEmail = session.email, lastSyncError = "")
-                                    }
-                                    app.sync.connect().onFailure { e -> formError = e.message }
-                                }
-                            } catch (e: Exception) {
-                                formError = e.message ?: "Sign-in failed"
-                            }
-                            busy = false
-                        }
-                    },
-                )
-                else -> Unit
-            }
 
             // ================= Local backup
             SectionTitle("Backup file")
-            Text(
-                "A single file with your library, chapter lists, reading progress, history and covers. " +
-                    "Keep it anywhere, or move it to a new phone. Restoring merges it into your current library.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            SwitchRow("Include downloaded chapters and imported books", "Bigger file, but nothing to download or import again", s.backupIncludeChapters) { v ->
-                scope.launch { app.settings.update { it.copy(backupIncludeChapters = v) } }
-            }
-            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { createLauncher.launch(app.backups.fileName()) }, enabled = !backupBusy) { Text("Create backup") }
-                OutlinedButton(onClick = { restoreLauncher.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")) }, enabled = !backupBusy) { Text("Restore") }
-                if (backupBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            }
-            backupMessage?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            SettingsCard {
+                Text(
+                    "A single file with your library, chapter lists, reading progress, history and covers. " +
+                        "Keep it anywhere, or move it to a new phone. Restoring merges it into your current library.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                SwitchRow("Include downloaded chapters and imported books", "Bigger file, but nothing to download or import again", s.backupIncludeChapters) { v ->
+                    scope.launch { app.settings.update { it.copy(backupIncludeChapters = v) } }
+                }
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { createLauncher.launch(app.backups.fileName()) }, enabled = !backupBusy) { Text("Create backup") }
+                    OutlinedButton(onClick = { restoreLauncher.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")) }, enabled = !backupBusy) { Text("Restore") }
+                    if (backupBusy) LoadingSpinner(Modifier.size(32.dp))
+                }
+                backupMessage?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                }
+
+                ListItem(
+                    headlineContent = { Text("Automatic backups") },
+                    supportingContent = {
+                        Text(when (s.autoBackupDays) { 0 -> "Off"; 1 -> "Daily, keeping the last ${s.autoBackupKeep}"; else -> "Weekly, keeping the last ${s.autoBackupKeep}" })
+                    },
+                    modifier = Modifier.clickable { frequencyDialog = true },
+                )
+                val folderName = s.autoBackupFolder.takeIf { it.isNotBlank() }?.let {
+                    try { DocumentFile.fromTreeUri(context, Uri.parse(it))?.name } catch (_: Exception) { null } ?: "Chosen folder"
+                }
+                ListItem(
+                    headlineContent = { Text("Backup folder") },
+                    supportingContent = { Text(folderName ?: "Not set. Tip: pick a folder that Syncthing, Nextcloud or similar copies off the phone.") },
+                    modifier = Modifier.clickable { folderLauncher.launch(null) },
+                )
+                if (s.autoBackupDays > 0 && s.autoBackupFolder.isNotBlank()) {
+                    SliderRow("Backups to keep", s.autoBackupKeep, 1..20, 1, { "$it" }) { v -> scope.launch { app.settings.update { it.copy(autoBackupKeep = v) } } }
+                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            backupBusy = true
+                            scope.launch {
+                                backupMessage = app.backups.runAutomatic().fold({ "Saved $it to the backup folder." }, { "Backup failed: ${it.message}" })
+                                backupBusy = false
+                            }
+                        }, enabled = !backupBusy) { Text("Back up now") }
+                        if (s.lastBackup > 0) Text("Last: ${Fmt.dateTime(s.lastBackup)}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (s.lastBackupError.isNotBlank()) {
+                        Text(s.lastBackupError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                }
             }
 
-            ListItem(
-                headlineContent = { Text("Automatic backups") },
-                supportingContent = {
-                    Text(when (s.autoBackupDays) { 0 -> "Off"; 1 -> "Daily, keeping the last ${s.autoBackupKeep}"; else -> "Weekly, keeping the last ${s.autoBackupKeep}" })
-                },
-                modifier = Modifier.clickable { frequencyDialog = true },
-            )
-            val folderName = s.autoBackupFolder.takeIf { it.isNotBlank() }?.let {
-                try { DocumentFile.fromTreeUri(context, Uri.parse(it))?.name } catch (_: Exception) { null } ?: "Chosen folder"
-            }
-            ListItem(
-                headlineContent = { Text("Backup folder") },
-                supportingContent = { Text(folderName ?: "Not set. Tip: pick a folder that Syncthing, Nextcloud or similar copies off the phone.") },
-                modifier = Modifier.clickable { folderLauncher.launch(null) },
-            )
-            if (s.autoBackupDays > 0 && s.autoBackupFolder.isNotBlank()) {
-                SliderRow("Backups to keep", s.autoBackupKeep, 1..20, 1, { "$it" }) { v -> scope.launch { app.settings.update { it.copy(autoBackupKeep = v) } } }
-                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = {
-                        backupBusy = true
-                        scope.launch {
-                            backupMessage = app.backups.runAutomatic().fold({ "Saved $it to the backup folder." }, { "Backup failed: ${it.message}" })
-                            backupBusy = false
-                        }
-                    }, enabled = !backupBusy) { Text("Back up now") }
-                    if (s.lastBackup > 0) Text("Last: ${Fmt.dateTime(s.lastBackup)}", style = MaterialTheme.typography.bodySmall)
-                }
-                if (s.lastBackupError.isNotBlank()) {
-                    Text(s.lastBackupError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
-                }
-            }
 
             // ================= Android backup
             SectionTitle("Android backup")
-            Text(
-                "Android also backs up your library, settings and reading progress with your phone's own backup " +
-                    "(Google, your phone maker's, or Seedvault), and restores them when you set up a new phone. " +
-                    "A cable or phone-to-phone transfer brings your downloaded chapters too. Sync passwords and sign-ins are never included. " +
-                    "Turn it on or off in your phone's Settings › System › Backup.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+            SettingsCard {
+                Text(
+                    "Android also backs up your library, settings and reading progress with your phone's own backup " +
+                        "(Google, your phone maker's, or Seedvault), and restores them when you set up a new phone. " +
+                        "A cable or phone-to-phone transfer brings your downloaded chapters too. Sync passwords and sign-ins are never included. " +
+                        "Turn it on or off in your phone's Settings › System › Backup.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+
         }
     }
 
@@ -325,11 +337,8 @@ private fun SyncStatusCard(
     title: String, account: String, state: SyncState, lastSync: Long, lastError: String,
     onSync: () -> Unit, onDisconnect: () -> Unit,
 ) {
-    Card(
-        Modifier.fillMaxWidth().padding(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-        Column(Modifier.padding(16.dp)) {
+    run {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(account, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(12.dp))
@@ -340,7 +349,7 @@ private fun SyncStatusCard(
                 OutlinedButton(onClick = onDisconnect) { Text("Disconnect") }
                 if (running) {
                     Spacer(Modifier.width(12.dp))
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    LoadingSpinner(Modifier.size(32.dp))
                 }
             }
             if (state is SyncState.Running) Text(state.message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
@@ -355,9 +364,9 @@ private fun SyncStatusCard(
 private fun PasswordField(value: String, onChange: (String) -> Unit, label: String) {
     var visible by remember { mutableStateOf(false) }
     OutlinedTextField(
-        value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true,
+        value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true, shape = FieldShape,
         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
         trailingIcon = {
             IconButton(onClick = { visible = !visible }) {
                 Icon(if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, if (visible) "Hide password" else "Show password")
@@ -379,15 +388,16 @@ private fun WebDavForm(initialUrl: String, initialUser: String, busy: Boolean, e
                 "Nextcloud address: https://your.server/remote.php/dav/files/USERNAME/ — use an app password.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OutlinedTextField(url, { url = it }, label = { Text("Server address") }, singleLine = true,
+        OutlinedTextField(url, { url = it }, label = { Text("Server address") }, singleLine = true, shape = FieldShape,
             placeholder = { Text("https://example.com/dav/") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true, shape = FieldShape,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth())
         PasswordField(pass, { pass = it }, "Password or app password")
         if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Button(onClick = { onConnect(url, user, pass) }, enabled = !busy && url.startsWith("http")) { Text(if (busy) "Connecting…" else "Connect") }
-            if (busy) { Spacer(Modifier.width(12.dp)); CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
+            if (busy) { Spacer(Modifier.width(12.dp)); LoadingSpinner(Modifier.size(32.dp)) }
         }
     }
 }
@@ -412,11 +422,11 @@ private fun SupabaseForm(
         TextButton(onClick = { clipboard.setText(AnnotatedString(SupabaseSetup.SQL)); copied = true }) {
             Text(if (copied) "Setup script copied" else "Copy setup script")
         }
-        OutlinedTextField(url, { url = it }, label = { Text("Project URL") }, singleLine = true,
+        OutlinedTextField(url, { url = it }, label = { Text("Project URL") }, singleLine = true, shape = FieldShape,
             placeholder = { Text("https://abcd1234.supabase.co") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(key, { key = it }, label = { Text("Anon / publishable key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(key, { key = it }, label = { Text("Anon / publishable key") }, singleLine = true, shape = FieldShape, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, shape = FieldShape,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
         PasswordField(pass, { pass = it }, "Password")
         if (notice != null) Text(notice, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
@@ -425,7 +435,7 @@ private fun SupabaseForm(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onSubmit(url, key, email, pass, false) }, enabled = ready) { Text("Sign in") }
             OutlinedButton(onClick = { onSubmit(url, key, email, pass, true) }, enabled = ready) { Text("Create account") }
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            if (busy) LoadingSpinner(Modifier.size(32.dp))
         }
     }
 }

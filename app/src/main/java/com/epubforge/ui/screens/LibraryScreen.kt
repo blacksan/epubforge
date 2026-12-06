@@ -1,81 +1,60 @@
 package com.epubforge.ui.screens
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import com.epubforge.ui.designsystem.component.HeaderPullToRefresh
+import com.epubforge.ui.designsystem.component.tonalButtonColors
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.automirrored.filled.ViewList
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FileOpen
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.epubforge.data.LibraryItem
 import com.epubforge.sync.SyncState
-import com.epubforge.ui.EmptyState
 import com.epubforge.ui.Fmt
 import com.epubforge.ui.StoryCover
 import com.epubforge.ui.app
+import com.epubforge.ui.designsystem.component.BrandMark
+import com.epubforge.ui.designsystem.component.CardRows
+import com.epubforge.ui.designsystem.component.ChipLabel
+import com.epubforge.ui.designsystem.component.CountPill
+import com.epubforge.ui.designsystem.component.EmptyState
+import com.epubforge.ui.designsystem.component.PillChip
+import com.epubforge.ui.designsystem.component.PillIconButton
+import com.epubforge.ui.designsystem.component.PillTitle
+import com.epubforge.ui.designsystem.component.PillTopBar
+import com.epubforge.ui.designsystem.component.ScreenScaffold
+import com.epubforge.ui.designsystem.icon.ForgeIcons
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Library filters shown as chips; the chosen one lasts while the app is open. */
+private enum class LibraryFilter(val label: String) { All("All"), Unread("Unread"), Books("Books") }
+
 @Composable
 fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, onImport: () -> Unit) {
     val context = LocalContext.current
@@ -85,14 +64,19 @@ fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, onImport: ()
     val settings by app.settings.flow.collectAsStateWithLifecycle()
     val syncState by app.sync.state.collectAsStateWithLifecycle()
     val updateState by app.updates.progress.collectAsStateWithLifecycle()
-    var searching by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf(LibraryFilter.All) }
     var sortMenu by remember { mutableStateOf(false) }
-    val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
-    val shown = remember(items, query, settings.librarySort) {
+    val shown = remember(items, query, settings.librarySort, filter) {
         val list = (items ?: emptyList()).filter {
-            query.isBlank() || it.story.title.contains(query, true) || it.story.author.contains(query, true)
+            (query.isBlank() || it.story.title.contains(query, true) || it.story.author.contains(query, true)) &&
+                when (filter) {
+                    LibraryFilter.All -> true
+                    LibraryFilter.Unread -> it.unread > 0
+                    LibraryFilter.Books -> it.story.isLocalBook
+                }
         }
         when (settings.librarySort) {
             1 -> list.sortedBy { it.story.title.lowercase() }
@@ -101,76 +85,59 @@ fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, onImport: ()
             else -> list.sortedByDescending { maxOf(it.lastReadAt, it.story.addedAt) }
         }
     }
+    val total = items?.size ?: 0
+    val newChapters = items?.sumOf { it.unread } ?: 0
 
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+    ScreenScaffold(
         topBar = {
-            TopAppBar(
-                scrollBehavior = scrollBehavior,
-                navigationIcon = {
-                    if (searching) IconButton(onClick = { searching = false; query = "" }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close search")
-                    }
-                },
-                title = {
-                    if (searching) {
-                        val focus = remember { FocusRequester() }
-                        LaunchedEffect(Unit) { focus.requestFocus() }
+            if (searching) {
+                val focus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { focus.requestFocus() }
+                PillTopBar(
+                    navigation = { PillIconButton(onClick = { searching = false; query = "" }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close search") } },
+                    center = {
                         TextField(
-                            value = query, onValueChange = { query = it }, placeholder = { Text("Search…") }, singleLine = true,
+                            value = query, onValueChange = { query = it }, placeholder = { Text("Search your library") }, singleLine = true,
                             colors = TextFieldDefaults.colors(
                                 focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                                 focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                             ),
+                            textStyle = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.fillMaxWidth().focusRequester(focus),
                         )
-                    } else {
-                        Column {
-                            Text("Library")
-                            val n = items?.size ?: 0
-                            if (updateState.running) Text(
-                                "Checking ${updateState.current} (${updateState.done + 1}/${updateState.total})",
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            ) else if (n > 0) Text(
-                                "$n ${if (n == 1) "story" else "stories"}",
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    if (searching && query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Clear") }
-                    if (!searching) {
-                        IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Search") }
-                        IconButton(onClick = onImport) { Icon(Icons.Filled.FileOpen, "Import ebook") }
-                        IconButton(onClick = { app.scope.launch { app.updates.check() } }, enabled = !updateState.running) {
-                            Icon(Icons.Filled.Refresh, "Update library")
-                        }
-                    }
-                    IconButton(onClick = { scope.launch { app.settings.update { it.copy(libraryList = !it.libraryList) } } }) {
-                        Icon(if (settings.libraryList) Icons.Filled.GridView else Icons.AutoMirrored.Filled.ViewList, "Display mode")
-                    }
-                    Box {
-                        IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Sort") }
-                        DropdownMenu(sortMenu, onDismissRequest = { sortMenu = false }) {
-                            listOf("Last read", "Title", "Date added", "Unread count").forEachIndexed { i, label ->
-                                DropdownMenuItem(
-                                    text = { Text(label) },
-                                    trailingIcon = { if (settings.librarySort == i) Icon(Icons.Filled.Check, null) },
-                                    onClick = { sortMenu = false; scope.launch { app.settings.update { it.copy(librarySort = i) } } },
-                                )
-                            }
-                        }
-                    }
-                },
-            )
+                    },
+                    actions = { if (query.isNotEmpty()) PillIconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Clear") } },
+                )
+            } else {
+                PillTopBar(
+                    navigation = { BrandMark() },
+                    center = {
+                        PillTitle(
+                            "Library",
+                            subtitle = when {
+                                updateState.running -> "Checking ${updateState.current} (${updateState.done + 1}/${updateState.total})"
+                                total == 0 -> null
+                                else -> "$total ${if (total == 1) "story" else "stories"}" +
+                                    if (newChapters > 0) " · $newChapters unread" else ""
+                            },
+                        )
+                    },
+                    actions = { PillIconButton(onClick = { searching = true }) { Icon(ForgeIcons.Search, "Search") } },
+                )
+            }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = onAdd, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Add story") })
+            ExtendedFloatingActionButton(
+                onClick = onAdd,
+                icon = { Icon(ForgeIcons.Add, null) },
+                text = { Text("Add story") },
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
         },
     ) { padding ->
-        PullToRefreshBox(
+        HeaderPullToRefresh(
+            topPadding = padding.calculateTopPadding(),
             isRefreshing = syncState is SyncState.Running || updateState.running,
             onRefresh = {
                 // Like Mihon: pull down to check every story for new chapters (and sync).
@@ -179,82 +146,134 @@ fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, onImport: ()
                     app.updates.check()
                 }
             },
-            modifier = Modifier.padding(padding).fillMaxSize(),
+            modifier = Modifier.fillMaxSize(),
         ) {
             val list = items
+            val chips: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { side ->
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = side, vertical = 6.dp).selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LibraryFilter.entries.forEach { f ->
+                        PillChip(selected = filter == f, onClick = { filter = f }, label = { ChipLabel(f.label) })
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Box {
+                        IconButton(
+                            onClick = { sortMenu = true },
+                            colors = IconButtonDefaults.iconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+                        ) { Icon(Icons.AutoMirrored.Filled.Sort, "Sort and display") }
+                        DropdownMenu(sortMenu, onDismissRequest = { sortMenu = false }, shape = MaterialTheme.shapes.medium) {
+                            listOf("Last read", "Title", "Date added", "Unread count").forEachIndexed { i, label ->
+                                DropdownMenuItem(
+                                    text = { Text(label) },
+                                    trailingIcon = { if (settings.librarySort == i) Icon(Icons.Filled.Check, null) },
+                                    onClick = { sortMenu = false; scope.launch { app.settings.update { it.copy(librarySort = i) } } },
+                                )
+                            }
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(if (settings.libraryList) "Show as grid" else "Show as list") },
+                                onClick = { sortMenu = false; scope.launch { app.settings.update { it.copy(libraryList = !it.libraryList) } } },
+                            )
+                        }
+                    }
+                }
+            }
             when {
                 list == null -> Unit
                 list.isEmpty() -> EmptyState(
-                    Icons.Outlined.CollectionsBookmark,
+                    ForgeIcons.Library,
                     "Your library is empty",
                     "Tap Add story and paste a link from Royal Road or any site WebToEpub supports, then download chapters " +
                         "and read them offline. Or import your own EPUB, MOBI, AZW3, FB2, CBZ or PDF files.",
+                    Modifier.padding(padding),
+                    action = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onAdd) { Text("Add story") }
+                            FilledTonalButton(onClick = onImport, colors = tonalButtonColors()) { Text("Import a file") }
+                        }
+                    },
                 )
-                shown.isEmpty() -> EmptyState(Icons.Filled.Search, "No matches", "Nothing in your library matches “$query”.")
-                settings.libraryList -> LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-                    items(shown, key = { it.story.id }) { item ->
-                        ListItem(
-                            leadingContent = { StoryCover(item.story, Modifier.width(44.dp).aspectRatio(2f / 3f)) },
-                            headlineContent = { Text(item.story.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                            supportingContent = {
-                                Text(
-                                    listOf(
-                                        item.story.author,
-                                        if (item.unread > 0) "${item.unread} unread" else "${item.total} chapters",
-                                        if (item.lastReadAt > 0) "read ${Fmt.relativeDay(item.lastReadAt).lowercase()}" else "",
-                                    ).filter { it.isNotBlank() }.joinToString(" • "),
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            trailingContent = { Badges(item) },
-                            modifier = Modifier.clickable { onOpenStory(item.story.id) },
-                        )
+                settings.libraryList -> LazyColumn(Modifier.fillMaxSize(), contentPadding = padding.plusBottom(80.dp)) {
+                    item(key = "chips") { chips(16.dp) }
+                    if (shown.isEmpty()) item(key = "none") { NoMatches(query) }
+                    else itemsIndexed(shown, key = { _, it -> it.story.id }) { i, item ->
+                        CardSegment(i, shown.size) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { onOpenStory(item.story.id) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                StoryCover(item.story, Modifier.width(44.dp).aspectRatio(2f / 3f))
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.story.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        listOf(
+                                            item.story.author,
+                                            if (item.story.isLocalBook) "" else "${item.total} chapters",
+                                            if (item.lastReadAt > 0) "read ${Fmt.relativeDay(item.lastReadAt).lowercase()}" else "",
+                                        ).filter { it.isNotBlank() }.joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (item.unread > 0) CountPill(item.unread, Modifier.semantics { contentDescription = "${item.unread} unread" })
+                            }
+                        }
                     }
                 }
                 else -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(112.dp),
-                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 88.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    columns = GridCells.Adaptive(104.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                    contentPadding = padding.plusBottom(80.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    items(shown, key = { it.story.id }) { item -> CompactGridItem(item) { onOpenStory(item.story.id) } }
+                    item(key = "chips", span = { GridItemSpan(maxLineSpan) }) { chips(4.dp) }
+                    if (shown.isEmpty()) item(key = "none", span = { GridItemSpan(maxLineSpan) }) { NoMatches(query) }
+                    items(shown, key = { it.story.id }) { item ->
+                        GridItem(item, Modifier.padding(horizontal = 4.dp)) { onOpenStory(item.story.id) }
+                    }
                 }
             }
         }
     }
 }
 
-/** Mihon's "compact grid": cover with the title over a bottom gradient and count badges. */
-@Composable
-private fun CompactGridItem(item: LibraryItem, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
-    Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clickable(onClick = onClick)) {
-        StoryCover(item.story, Modifier.fillMaxSize(), shape)
-        Box(
-            Modifier.fillMaxWidth().height(80.dp).align(Alignment.BottomCenter)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))), shape)
-        )
-        Text(
-            item.story.title, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
-        )
-        Box(Modifier.align(Alignment.TopStart).padding(4.dp)) { Badges(item) }
-    }
-}
-
-/** Unread (primary) and downloaded (tertiary) counts, as on Mihon's covers. */
-@Composable
-private fun Badges(item: LibraryItem) {
-    Row(Modifier.background(Color.Transparent, RoundedCornerShape(4.dp))) {
-        if (item.downloaded > 0) Badge("${item.downloaded}", MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.onTertiary, RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = if (item.unread > 0) 0.dp else 4.dp, bottomEnd = if (item.unread > 0) 0.dp else 4.dp))
-        if (item.unread > 0) Badge("${item.unread}", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary, RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp, topStart = if (item.downloaded > 0) 0.dp else 4.dp, bottomStart = if (item.downloaded > 0) 0.dp else 4.dp))
-    }
+private fun PaddingValues.plusBottom(extra: androidx.compose.ui.unit.Dp) = object : PaddingValues {
+    override fun calculateLeftPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = this@plusBottom.calculateLeftPadding(layoutDirection)
+    override fun calculateRightPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = this@plusBottom.calculateRightPadding(layoutDirection)
+    override fun calculateTopPadding() = this@plusBottom.calculateTopPadding()
+    override fun calculateBottomPadding() = this@plusBottom.calculateBottomPadding() + extra
 }
 
 @Composable
-private fun Badge(text: String, bg: Color, fg: Color, shape: RoundedCornerShape) {
+private fun NoMatches(query: String) {
     Text(
-        text, color = fg, style = MaterialTheme.typography.labelSmall,
-        modifier = Modifier.background(bg, shape).padding(horizontal = 5.dp, vertical = 2.dp),
+        if (query.isBlank()) "Nothing here yet." else "Nothing in your library matches “$query”.",
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(24.dp),
     )
 }
+
+/** Cover with the unread count on it and the title underneath. */
+@Composable
+private fun GridItem(item: LibraryItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(modifier.clickable(onClick = onClick)) {
+        Box {
+            StoryCover(item.story, Modifier.fillMaxWidth().aspectRatio(2f / 3f), shape)
+            if (item.unread > 0) CountPill(
+                item.unread,
+                Modifier.align(Alignment.TopEnd).padding(8.dp).semantics { contentDescription = "${item.unread} unread" },
+            )
+        }
+        Text(
+            item.story.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
