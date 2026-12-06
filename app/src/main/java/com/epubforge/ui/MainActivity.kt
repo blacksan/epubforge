@@ -170,7 +170,7 @@ private fun AppRoot(
     var importing by remember { mutableStateOf(false) }
     var importErrors by remember { mutableStateOf<List<String>>(emptyList()) }
     val importScope = rememberCoroutineScope()
-    fun importBooks(uris: List<android.net.Uri>) {
+    fun importBooks(uris: List<android.net.Uri>, openReader: Boolean = false) {
         if (uris.isEmpty()) return
         addUrl = null
         importing = true
@@ -182,7 +182,15 @@ private fun AppRoot(
             }
             importing = false
             importErrors = errors
-            if (added.size == 1) nav.navigate("story/${added.first()}") else if (added.isNotEmpty()) nav.navigateTab("library")
+            when {
+                // One file opened from a file manager or another app: straight into the reader (it is in the library too).
+                added.size == 1 && openReader -> {
+                    nav.navigate("story/${added.first()}")
+                    context.startActivity(com.epubforge.reader.ReaderActivity.intent(context, added.first()))
+                }
+                added.size == 1 -> nav.navigate("story/${added.first()}")
+                added.isNotEmpty() -> nav.navigateTab("library")
+            }
         }
     }
     val pickBooks = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { importBooks(it) }
@@ -194,7 +202,7 @@ private fun AppRoot(
     }
     UpdateDialog()
     LaunchedEffect(incomingFiles) {
-        if (incomingFiles.isNotEmpty()) { importBooks(incomingFiles); consumeFiles() }
+        if (incomingFiles.isNotEmpty()) { importBooks(incomingFiles, openReader = true); consumeFiles() }
     }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
