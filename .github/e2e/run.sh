@@ -242,6 +242,7 @@ connect_webdav() {
   shot "webdav_form_$1"
   tap "Connect"
   wait_for "Sync now" 60 && sleep 4
+  A logcat -d -s EpubForgeSync:* | tail -8 | while read -r l; do log "sync log: ${l:0:220}"; done
   shot "webdav_connected_$1"
 }
 to_tabs() { # back out of sub-screens to the main tabs

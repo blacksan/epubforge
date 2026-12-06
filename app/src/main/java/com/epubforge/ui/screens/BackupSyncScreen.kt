@@ -170,6 +170,7 @@ fun SyncScreen(onBack: () -> Unit) {
                                     app.settings.update { it.copy(syncProvider = SyncProvider.WEBDAV, webdavUrl = url.trim(), webdavUser = user.trim(), lastSyncError = "") }
                                     app.sync.connect()
                                 } catch (e: Exception) {
+                                    android.util.Log.w("EpubForgeSync", "WebDAV check failed: ${e.message}")
                                     formError = e.message ?: "Couldn't connect"
                                 }
                                 busy = false
