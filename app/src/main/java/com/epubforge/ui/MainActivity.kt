@@ -278,12 +278,7 @@ private fun AppRoot(
                     composable("options") { OptionsScreen(onBack = { nav.popBackStack() }) }
                     composable("about") { AboutScreen(onBack = { nav.popBackStack() }) }
                 }
-                AnimatedVisibility(
-                    visible = floating,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                    enter = slideInVertically(tween(MOVE_MS, easing = OdinEmphasizedEasing)) { it } + fadeIn(tween(FADE_MS)),
-                    exit = slideOutVertically(tween(MOVE_MS, easing = OdinEmphasizedEasing)) { it } + fadeOut(tween(FADE_MS)),
-                ) {
+                BottomBarHost(floating, Modifier.align(Alignment.BottomCenter)) {
                     FloatingNavBar(selected = current, onSelect = { nav.navigateTab(it.route) }, badges = badges)
                 }
             }
@@ -318,6 +313,17 @@ private fun AppRoot(
             },
         )
     }
+}
+
+/** Slides the floating bottom bar in and out (outside any Row or Column scope, so the plain AnimatedVisibility is used). */
+@Composable
+private fun BottomBarHost(visible: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = slideInVertically(tween(MOVE_MS, easing = OdinEmphasizedEasing)) { it } + fadeIn(tween(FADE_MS)),
+        exit = slideOutVertically(tween(MOVE_MS, easing = OdinEmphasizedEasing)) { it } + fadeOut(tween(FADE_MS)),
+    ) { content() }
 }
 
 private fun NavHostController.navigateTab(route: String) {
