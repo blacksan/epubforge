@@ -45,6 +45,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import com.epubforge.ui.designsystem.component.AppCard
@@ -90,7 +92,10 @@ internal fun SubScreen(title: String, onBack: () -> Unit, content: @Composable (
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = { DetailTopBar(title, onBack) },
-    ) { padding -> content(Modifier.padding(padding)) }
+    ) { padding ->
+        // Shrink above the keyboard so a focused field scrolls into view instead of hiding behind it.
+        content(Modifier.padding(padding).consumeWindowInsets(padding).imePadding())
+    }
 }
 
 /**
