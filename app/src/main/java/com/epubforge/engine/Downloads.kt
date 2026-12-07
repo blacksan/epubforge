@@ -295,7 +295,7 @@ object Notifications {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return NotificationCompat.Builder(context, CHANNEL_WORK)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_forge)
             .setContentTitle(s.storyTitle.ifBlank { "Downloading chapters" })
             .setContentText(s.message.ifBlank { "$remaining chapter${if (remaining == 1) "" else "s"} left" })
             .setOngoing(true)
@@ -318,7 +318,7 @@ object Notifications {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = NotificationCompat.Builder(context, CHANNEL_CHALLENGE)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_forge)
             .setContentTitle("Verification needed")
             .setContentText("${c.host} wants to check you're human. Tap to continue.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -346,7 +346,7 @@ object Notifications {
         )
         val lines = found.map { (s, n) -> "${s.title}: $n new chapter${if (n == 1) "" else "s"}" }
         val n = NotificationCompat.Builder(context, CHANNEL_UPDATES)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_forge)
             .setContentTitle(single?.title ?: "$total new chapters")
             .setContentText(if (single != null) "${found[0].second} new chapter${if (found[0].second == 1) "" else "s"}" else lines.joinToString(" · "))
             .setStyle(NotificationCompat.InboxStyle().also { st -> lines.forEach { st.addLine(it) } })
