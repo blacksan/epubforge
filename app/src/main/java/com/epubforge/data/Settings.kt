@@ -68,6 +68,18 @@ class Secrets(context: Context) {
         get() = sp.getString("sb_session", "") ?: ""
         set(v) { sp.edit().putString("sb_session", v).apply() }
     fun clear() = sp.edit().clear().apply()
+
+    /** Every stored secret by its storage key, for moving them to a new phone. */
+    fun exportAll(): Map<String, String> = KEYS.mapNotNull { k -> sp.getString(k, null)?.let { k to it } }.toMap()
+
+    /** Stores secrets from [exportAll]; keys this version doesn't know are ignored. */
+    fun importAll(values: Map<String, String>) {
+        val e = sp.edit()
+        for ((k, v) in values) if (k in KEYS) e.putString(k, v)
+        e.apply()
+    }
+
+    private companion object { val KEYS = listOf("dav_password", "sb_session") }
 }
 
 class SettingsStore(private val context: Context, scope: CoroutineScope) {

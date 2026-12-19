@@ -56,7 +56,7 @@ import kotlinx.coroutines.launch
 private enum class LibraryFilter(val label: String) { All("All"), Unread("Unread"), Books("Books") }
 
 @Composable
-fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, onImport: () -> Unit) {
+fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, onImport: () -> Unit, onSetUpFromPhone: () -> Unit = {}) {
     val context = LocalContext.current
     val app = context.app
     val scope = rememberCoroutineScope()
@@ -190,9 +190,12 @@ fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, onImport: ()
                         "and read them offline. Or import your own EPUB, MOBI, AZW3, FB2, CBZ or PDF files.",
                     Modifier.padding(padding),
                     action = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onAdd) { Text("Add story") }
-                            FilledTonalButton(onClick = onImport, colors = tonalButtonColors()) { Text("Import a file") }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = onAdd) { Text("Add story") }
+                                FilledTonalButton(onClick = onImport, colors = tonalButtonColors()) { Text("Import a file") }
+                            }
+                            TextButton(onClick = onSetUpFromPhone, modifier = Modifier.heightIn(min = 48.dp)) { Text("Set up from another phone") }
                         }
                     },
                 )

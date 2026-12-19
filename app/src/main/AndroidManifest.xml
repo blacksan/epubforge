@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- In-app updates: install a newer EpubForge APK from the project's GitHub releases. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Move to a new phone: scanning the QR code. Phones without a camera can still send. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
         android:name=".App"
@@ -44,6 +47,13 @@
                 <data android:host="www.royalroad.com" />
                 <data android:host="royalroad.com" />
                 <data android:pathPrefix="/fiction/" />
+            </intent-filter>
+            <!-- Move to a new phone: the QR code opened from a camera app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="epubforge" android:host="move" />
             </intent-filter>
             <!-- Ebook files: "Open with" from file managers, browsers' downloads and other apps. -->
             <intent-filter>
@@ -126,6 +136,12 @@
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
         </activity>
+
+        <!-- The QR scanner of zxing-android-embedded: follows the phone's rotation instead of locking to landscape. -->
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:screenOrientation="fullSensor"
+            tools:replace="android:screenOrientation" />
 
         <activity
             android:name=".ui.ChallengeActivity"
