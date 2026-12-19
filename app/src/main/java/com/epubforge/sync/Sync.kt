@@ -139,6 +139,10 @@ class SyncManager(private val app: App) {
                 _state.value = SyncState.Idle
                 android.util.Log.i(TAG, "sync done with ${backend.label}")
                 Result.success(Unit)
+            } catch (e: CancellationException) {
+                // Another sync replaced this one (or the app closed): not an error to show.
+                _state.value = SyncState.Idle
+                throw e
             } catch (e: Exception) {
                 val msg = e.message ?: e.javaClass.simpleName
                 android.util.Log.w(TAG, "sync failed: $msg", e)
