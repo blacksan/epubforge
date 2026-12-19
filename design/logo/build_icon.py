@@ -1,121 +1,109 @@
-"""Builds the Android launcher icon (adaptive foreground, monochrome, background colour) from logo option A1
-with Fredoka Bold lettering. The word FORGE is converted to outlines, so the app does not need the font.
+"""Builds the Android launcher icon from logo E5.2 "Bound": an ink book with a rounded binding band and an amber
+spark on the cover, a cream page and an ember page fanning out behind it, on indigo.
 
-Usage: python3 design/logo/build_icon.py /path/to/fredoka-latin-700-normal.woff2
-(Fredoka is SIL OFL 1.1; @fontsource/fredoka on npm.)"""
-import pathlib, sys
-from fontTools.ttLib import TTFont
-from fontTools.pens.svgPathPen import SVGPathPen
-from fontTools.pens.transformPen import TransformPen
+Writes app/src/main/res/drawable/{ic_launcher_foreground,ic_launcher_monochrome,ic_stat_forge}.xml, the background
+colour, and design/logo/epubforge-logo.svg (512 px preview). Run: python3 design/logo/build_icon.py"""
+import math, pathlib, re
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RES = ROOT / "app/src/main/res"
-INK, YEL, RED, PAGE, TEAL = "#1B1B1F", "#F4C542", "#E2504E", "#F4F5FB", "#12A58A"
-SW = 14
-# Banner (512 design units), floating just above the book.
-BX, BY, BW, BH, BR = 131, 98, 250, 92, 22
-FS, TEXT_W = 68, 224
-BOOK_DY = 18
+BG, INK, GROOVE, CREAM, PLINE, EMBER, AMBER = "#3F51B5", "#151A2E", "#2E3766", "#FFF4DC", "#E3CFA4", "#FF6B35", "#F4B43A"
+SPARK = "M0-62c8 30 22 46 52 56-30 10-44 26-52 56-8-30-22-46-52-56 30-10 44-26 52-56z"
+X, Y, W, H, PIV = 130, 104, 196, 256, (140, 360)
 
-def banner_path():
-    x, y, w, h, r = BX, BY, BW, BH, BR
-    return f"M{x+r},{y}h{w-2*r}a{r},{r} 0 0,1 {r},{r}v{h-2*r}a{r},{r} 0 0,1 -{r},{r}h-{w-2*r}a{r},{r} 0 0,1 -{r},-{r}v-{h-2*r}a{r},{r} 0 0,1 {r},-{r}z"
+def rr(x, y, w, h, tl, tr, br, bl):
+    return (f"M{x+tl},{y}H{x+w-tr}Q{x+w},{y} {x+w},{y+tr}V{y+h-br}Q{x+w},{y+h} {x+w-br},{y+h}"
+            f"H{x+bl}Q{x},{y+h} {x},{y+h-bl}V{y+tl}Q{x},{y} {x+tl},{y}z")
 
-COVER = "M96,206h320a18,18 0 0,1 18,18v170a18,18 0 0,1 -18,18H292c-14,0 -24,6 -36,20c-12,-14 -22,-20 -36,-20H96a18,18 0 0,1 -18,-18V224a18,18 0 0,1 18,-18z"
-LEFT = "M256,236c-32,-30 -76,-42 -122,-40v182c46,-2 90,10 122,40z"
-RIGHT = "M256,236c32,-30 76,-42 122,-40v182c-46,-2 -90,10 -122,40z"
-SPINE = "M256,236v182"
+def spark_at(cx, cy, s):
+    nums = re.findall(r"-?\d+\.?\d*", SPARK[SPARK.index("c") + 1:-1])
+    return f"M{cx},{cy - 62 * s:g}c" + " ".join(f"{float(n) * s:g}" for n in nums) + "z"
 
-def word_path(font_file):
-    f = TTFont(font_file)
-    gs, cmap, hmtx = f.getGlyphSet(), f.getBestCmap(), f["hmtx"]
-    upm = f["head"].unitsPerEm
-    s = FS / upm
-    names = [cmap[ord(c)] for c in "FORGE"]
-    natural = sum(hmtx[n][0] for n in names) * s
-    gap = (TEXT_W - natural) / (len(names) - 1)  # SVG textLength + lengthAdjust="spacing"
-    x = 256 - TEXT_W / 2
-    base = BY + BH / 2 + FS * 0.36
-    pen = SVGPathPen(gs)
-    for n in names:
-        gs[n].draw(TransformPen(pen, (s, 0, 0, -s, x, base)))
-        x += hmtx[n][0] * s + gap
-    return pen.getCommands()
+PAGE = rr(X, Y, W, H, 10, 12, 12, 10)
+COVER = rr(X, Y, W, H, 22, 12, 12, 22)
+BAND = rr(X, Y, 34, H, 22, 0, 0, 22)
+SPINE = f"M{X+36},{Y+14}V{Y+H-14}"
+SPARK_P = spark_at(246, 232, 0.8)
+# (rotation, layers) — each layer: (path, fill, stroke, stroke width)
+SHAPES = [
+    (20, [(PAGE, None, BG, 14), (PAGE, EMBER, None, 0)]),                    # ember page (outline gap = page colour)
+    (9, [(PAGE, None, BG, 14), (PAGE, CREAM, PLINE, 4)]),                    # cream page
+    (-4, [(COVER, None, BG, 16), (COVER, INK, None, 0), (BAND, GROOVE, None, 0),
+          (SPINE, None, GROOVE, 5), (SPARK_P, AMBER, None, 0)]),            # cover
+]
 
-def xml_path(d, fill=None, stroke=None, sw=None, evenodd=False, dy=0):
-    a = [f'android:pathData="{d}"']
-    if fill: a.append(f'android:fillColor="{fill}"')
-    if stroke: a += [f'android:strokeColor="{stroke}"', f'android:strokeWidth="{sw}"', 'android:strokeLineJoin="round"', 'android:strokeLineCap="round"']
-    if evenodd: a.append('android:fillType="evenOdd"')
-    p = "<path " + "\n            ".join(a) + " />"
-    return f'<group android:translateY="{dy}">{p}</group>' if dy else p
+def bbox():
+    """Bounds of the rotated pages and cover, strokes included (corners + 8 units)."""
+    pts = []
+    for ang, _ in SHAPES:
+        a = math.radians(ang)
+        for px, py in [(X, Y), (X + W, Y), (X + W, Y + H), (X, Y + H)]:
+            dx, dy = px - PIV[0], py - PIV[1]
+            pts.append((PIV[0] + dx * math.cos(a) - dy * math.sin(a), PIV[1] + dx * math.sin(a) + dy * math.cos(a)))
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return min(xs) - 8, min(ys) - 8, max(xs) + 8, max(ys) + 8, pts
 
-def stat_vector(body):
-    # 24 dp status-bar icon: the same outline artwork filling the canvas (art spans about 84..428 x 90..440)
-    k = 0.062
-    return f'''<?xml version="1.0" encoding="utf-8"?>
-<!-- Notification (status bar) icon: white silhouette of the logo. Generated by design/logo/build_icon.py; edit there. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-    <group android:translateX="{12 - 256 * k:.3f}" android:translateY="{12 - 265 * k:.3f}" android:scaleX="{k}" android:scaleY="{k}">
-        {body}
-    </group>
-</vector>
-'''
+def fit(radius_target, canvas):
+    """Scale and offset that centre the artwork's bounding box on the canvas and keep every corner inside radius."""
+    x0, y0, x1, y1, pts = bbox()
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    r = max(math.hypot(px - cx, py - cy) for px, py in pts) + 8
+    k = radius_target / r
+    return k, canvas / 2 - cx * k, canvas / 2 - cy * k
 
-def vector(body, comment):
-    # 108 dp adaptive canvas; the 66 dp safe circle holds the artwork, strokes included:
-    # farthest point is the book's corner at about 262 units from the centre, so k = 33 / 262.
-    k = 0.126
-    t = 54 - 256 * k
+def vd_layers(mono=False, stat=False):
+    out = []
+    for ang, layers in SHAPES:
+        ps = []
+        for d, fill, stroke, sw in layers:
+            if mono or stat:
+                white = "#FFFFFFFF"
+                if d == COVER and fill:  # cover with the spark and the spine groove cut out
+                    groove = rr(X + 33, Y + 12, 9, H - 24, 4, 4, 4, 4)
+                    ps.append(f'<path android:pathData="{d} {SPARK_P} {groove}" android:fillColor="{white}" android:fillType="evenOdd"/>')
+                elif d == PAGE and fill:  # pages as outlines, so the fan reads
+                    ps.append(f'<path android:pathData="{d}" android:strokeColor="{white}" android:strokeWidth="{14 if stat else 10}" android:strokeLineJoin="round"/>')
+                continue
+            a = [f'android:pathData="{d}"']
+            if fill: a.append(f'android:fillColor="{fill}"')
+            if stroke: a += [f'android:strokeColor="{stroke}"', f'android:strokeWidth="{sw}"', 'android:strokeLineJoin="round"', 'android:strokeLineCap="round"']
+            ps.append("<path " + " ".join(a) + "/>")
+        out.append(f'<group android:rotation="{ang}" android:pivotX="{PIV[0]}" android:pivotY="{PIV[1]}">\n            ' + "\n            ".join(ps) + "\n        </group>")
+    return "\n        ".join(out)
+
+def vector(size_dp, viewport, k, tx, ty, body, comment):
     return f'''<?xml version="1.0" encoding="utf-8"?>
 <!-- {comment} Generated by design/logo/build_icon.py; edit there. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <group android:translateX="{t:.3f}" android:translateY="{t:.3f}" android:scaleX="{k}" android:scaleY="{k}">
+    android:width="{size_dp}dp" android:height="{size_dp}dp"
+    android:viewportWidth="{viewport}" android:viewportHeight="{viewport}">
+    <group android:translateX="{tx:.3f}" android:translateY="{ty:.3f}" android:scaleX="{k:.5f}" android:scaleY="{k:.5f}">
         {body}
     </group>
 </vector>
 '''
 
-def main(font_file):
-    word = word_path(font_file)
-    fg = "\n        ".join([
-        xml_path(COVER, RED, INK, SW, dy=BOOK_DY),
-        xml_path(LEFT, PAGE, INK, SW, dy=BOOK_DY),
-        xml_path(RIGHT, PAGE, INK, SW, dy=BOOK_DY),
-        xml_path(SPINE, None, INK, SW, dy=BOOK_DY),
-        xml_path(banner_path(), TEAL, INK, SW),
-        xml_path(word, INK),
-    ])
-    mono = "\n        ".join([
-        xml_path(COVER, None, "#FFFFFFFF", SW, dy=BOOK_DY),
-        xml_path(LEFT, None, "#FFFFFFFF", SW, dy=BOOK_DY),
-        xml_path(RIGHT, None, "#FFFFFFFF", SW, dy=BOOK_DY),
-        xml_path(SPINE, None, "#FFFFFFFF", SW, dy=BOOK_DY),
-        # banner outlined, FORGE solid (the glyphs have overlapping contours, so no cut-out)
-        xml_path(banner_path(), None, "#FFFFFFFF", SW),
-        xml_path(word, "#FFFFFFFF"),
-    ])
-    (RES / "drawable/ic_launcher_foreground.xml").write_text(vector(fg, "Launcher icon: open book with a FORGE banner."))
-    (RES / "drawable/ic_launcher_monochrome.xml").write_text(vector(mono, "Themed (monochrome) launcher icon: outlines and solid FORGE."))
-    stat = "\n        ".join([
-        xml_path(COVER, None, "#FFFFFFFF", 22, dy=BOOK_DY),
-        xml_path(LEFT, None, "#FFFFFFFF", 22, dy=BOOK_DY),
-        xml_path(RIGHT, None, "#FFFFFFFF", 22, dy=BOOK_DY),
-        xml_path(SPINE, None, "#FFFFFFFF", 22, dy=BOOK_DY),
-        xml_path(banner_path(), "#FFFFFFFF"),
-    ])
-    (RES / "drawable/ic_stat_forge.xml").write_text(stat_vector(stat))
-    # preview SVG of the same geometry (for design review)
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><circle cx="256" cy="256" r="248" fill="{YEL}"/>
-<g transform="translate(0 {BOOK_DY})" stroke="{INK}" stroke-width="{SW}" stroke-linejoin="round" stroke-linecap="round">
-<path d="{COVER}" fill="{RED}"/><path d="{LEFT}" fill="{PAGE}"/><path d="{RIGHT}" fill="{PAGE}"/><path d="{SPINE}" fill="none"/></g>
-<path d="{banner_path()}" fill="{TEAL}" stroke="{INK}" stroke-width="{SW}" stroke-linejoin="round"/><path d="{word}" fill="{INK}"/></svg>'''
+def main():
+    # Adaptive icon: 108 dp canvas, artwork inside the 66 dp safe circle (radius 33).
+    k, tx, ty = fit(33, 108)
+    (RES / "drawable/ic_launcher_foreground.xml").write_text(vector(108, 108, k, tx, ty, vd_layers(), "Launcher icon E5.2: bound ink book, spark, cream and ember pages."))
+    (RES / "drawable/ic_launcher_monochrome.xml").write_text(vector(108, 108, k, tx, ty, vd_layers(mono=True), "Themed launcher icon: cover with the spark cut out, pages as outlines."))
+    ks, sx, sy = fit(11.5, 24)
+    (RES / "drawable/ic_stat_forge.xml").write_text(vector(24, 24, ks, sx, sy, vd_layers(stat=True), "Status-bar icon: white silhouette of the logo."))
+    colors = RES / "values/colors.xml"
+    colors.write_text(re.sub(r'<color name="ic_launcher_background">#[0-9A-Fa-f]+</color>', f'<color name="ic_launcher_background">{BG}</color>', colors.read_text()))
+    # 512 px preview with the rounded-square background
+    k5, tx5, ty5 = fit(33 * 512 / 108 * 1.08, 512)
+    g = ""
+    for ang, layers in SHAPES:
+        inner = "".join(
+            f'<path d="{d}" fill="{f or "none"}" stroke="{s or "none"}" stroke-width="{sw}" stroke-linejoin="round" stroke-linecap="round"/>'
+            for d, f, s, sw in layers)
+        g += f'<g transform="rotate({ang} {PIV[0]} {PIV[1]})">{inner}</g>'
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect x="16" y="16" width="480" height="480" rx="120" fill="{BG}"/>'
+           f'<g transform="translate({tx5:.2f} {ty5:.2f}) scale({k5:.4f})">{g}</g></svg>')
     (pathlib.Path(__file__).parent / "epubforge-logo.svg").write_text(svg)
-    print("wrote foreground, monochrome and epubforge-logo.svg")
+    print(f"foreground k={k:.4f} offset=({tx:.1f},{ty:.1f})")
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main()

@@ -424,7 +424,7 @@ fun AboutScreen(onBack: () -> Unit) {
             )
             ListItem(
                 headlineContent = { Text("Design") },
-                supportingContent = { Text("Interface inspired by Mihon; Odin design language with Material 3 Expressive. Outfit font and Fredoka logo lettering (SIL OFL 1.1).") },
+                supportingContent = { Text("Interface inspired by Mihon; Odin design language with Material 3 Expressive. Outfit font (SIL OFL 1.1).") },
                 modifier = Modifier.clickable { BookActions.openUrl(context, "https://github.com/mihonapp/mihon") },
             )
         } }
