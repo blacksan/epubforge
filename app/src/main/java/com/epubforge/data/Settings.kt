@@ -38,6 +38,14 @@ data class AppSettings(
     val lastSync: Long = 0,
     val lastSyncError: String = "",
     val lastSyncedVersion: Long = 0,
+    /** Things the last sync skipped or couldn't do (not a failure), one per line. */
+    val lastSyncNote: String = "",
+    /** Copy imported ebook files to the sync storage and to other phones. */
+    val syncEbookFiles: Boolean = true,
+    /** Download chapters other phones saved for offline reading. */
+    val syncDownloadChapters: Boolean = true,
+    /** Book files and chapter downloads from sync wait for an unmetered network. */
+    val syncFilesWifiOnly: Boolean = true,
     // Download defaults (each can be changed per download in the Add sheet).
     val includeImages: Boolean = true,
     val includeAuthorNotes: Boolean = true,
@@ -110,6 +118,10 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         val lastSync = longPreferencesKey("last_sync")
         val lastErr = stringPreferencesKey("last_err")
         val lastVersion = longPreferencesKey("last_version")
+        val lastNote = stringPreferencesKey("last_note")
+        val syncFiles = booleanPreferencesKey("sync_files")
+        val syncChapters = booleanPreferencesKey("sync_chapters")
+        val syncFilesWifi = booleanPreferencesKey("sync_files_wifi")
         val images = booleanPreferencesKey("images")
         val notes = booleanPreferencesKey("notes")
         val stopAfter = intPreferencesKey("stop_after")
@@ -139,6 +151,10 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         lastSync = this[K.lastSync] ?: 0,
         lastSyncError = this[K.lastErr] ?: "",
         lastSyncedVersion = this[K.lastVersion] ?: 0,
+        lastSyncNote = this[K.lastNote] ?: "",
+        syncEbookFiles = this[K.syncFiles] ?: true,
+        syncDownloadChapters = this[K.syncChapters] ?: true,
+        syncFilesWifiOnly = this[K.syncFilesWifi] ?: true,
         includeImages = this[K.images] ?: true,
         includeAuthorNotes = this[K.notes] ?: true,
         stopAfterFailures = this[K.stopAfter] ?: 5,
@@ -192,6 +208,10 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
             p[K.lastSync] = n.lastSync
             p[K.lastErr] = n.lastSyncError
             p[K.lastVersion] = n.lastSyncedVersion
+            p[K.lastNote] = n.lastSyncNote
+            p[K.syncFiles] = n.syncEbookFiles
+            p[K.syncChapters] = n.syncDownloadChapters
+            p[K.syncFilesWifi] = n.syncFilesWifiOnly
             p[K.images] = n.includeImages
             p[K.notes] = n.includeAuthorNotes
             p[K.stopAfter] = n.stopAfterFailures

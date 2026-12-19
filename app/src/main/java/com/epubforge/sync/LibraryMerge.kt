@@ -9,7 +9,9 @@ import kotlinx.serialization.json.Json
 
 /**
  * Everything that follows you between devices: the library, chapter lists with read state, and
- * reading history. Downloaded chapter files stay per device (like Mihon).
+ * reading history. Downloaded chapter files stay per device (like Mihon), but a chapter's [SyncedChapter.offline]
+ * flag follows you, so other phones download it from the site too. Imported ebook files travel separately,
+ * as files in the sync storage.
  */
 @Serializable
 data class SyncManifest(
@@ -33,9 +35,26 @@ data class SyncedChapter(
     val bookmark: Boolean,
     val removed: Boolean,
     val updatedAt: Long,
+    /** The user wants this chapter saved for offline reading. Older versions don't send it (false). */
+    val offline: Boolean = false,
 )
 
 val SyncJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+/**
+ * The local chapter after merging [rc] into [lc], or null if nothing changes. The newest change wins for the
+ * read state and for [Chapter.wantOffline]; one exception: a chapter that is downloaded on this phone stays
+ * wanted, so someone reading it elsewhere (which bumps the row's time) can't switch off its offline copy here.
+ * Deleting the download on this phone is what clears the flag.
+ */
+fun mergeChapter(lc: Chapter, rc: SyncedChapter): Chapter? {
+    if (rc.updatedAt <= lc.updatedAt) return null
+    return lc.copy(
+        read = rc.read, progress = rc.progress, lastReadAt = maxOf(lc.lastReadAt, rc.lastReadAt),
+        bookmark = rc.bookmark, updatedAt = rc.updatedAt,
+        wantOffline = rc.offline || lc.downloaded,
+    )
+}
 
 /** Merges a manifest into the local database. Newest change wins for each story and chapter. */
 class LibraryMerge(private val app: App) {
@@ -46,7 +65,7 @@ class LibraryMerge(private val app: App) {
             updatedAt = System.currentTimeMillis(),
             stories = db.stories().all(),
             chapters = db.chapters().all().map {
-                SyncedChapter(it.storyId, it.url, it.title, it.position, it.fetchedAt, it.read, it.progress, it.lastReadAt, it.bookmark, it.removed, it.updatedAt)
+                SyncedChapter(it.storyId, it.url, it.title, it.position, it.fetchedAt, it.read, it.progress, it.lastReadAt, it.bookmark, it.removed, it.updatedAt, it.wantOffline)
             },
             history = db.history().all(),
         )
@@ -96,13 +115,10 @@ class LibraryMerge(private val app: App) {
                 toWrite += Chapter(
                     storyId = rc.storyId, url = rc.url, title = rc.title, position = rc.position, fetchedAt = rc.fetchedAt,
                     read = rc.read, progress = rc.progress, lastReadAt = rc.lastReadAt, bookmark = rc.bookmark,
-                    removed = rc.removed, updatedAt = rc.updatedAt,
+                    removed = rc.removed, updatedAt = rc.updatedAt, wantOffline = rc.offline,
                 )
-            } else if (rc.updatedAt > lc.updatedAt) {
-                toWrite += lc.copy(
-                    read = rc.read, progress = rc.progress, lastReadAt = maxOf(lc.lastReadAt, rc.lastReadAt),
-                    bookmark = rc.bookmark, updatedAt = rc.updatedAt,
-                )
+            } else {
+                mergeChapter(lc, rc)?.let { toWrite += it }
             }
         }
         if (toWrite.isNotEmpty()) db.chapters().upsertAll(toWrite)
@@ -120,5 +136,21 @@ class LibraryMerge(private val app: App) {
         stories.filter { !it.deleted && !app.storage.coverFile(it.id).exists() }.forEach {
             try { app.repo.downloadCover(it) } catch (_: Exception) { }
         }
+    }
+
+    /**
+     * Queues the chapters that should be on this phone (another phone saved them) but aren't. Does nothing when
+     * the setting is off or the network isn't allowed right now; the next sync tries again. From a background
+     * sync the download service may not be allowed to start, so the chapters just wait in the persisted queue.
+     * Returns how many chapters were queued.
+     */
+    suspend fun queueOfflineChapters(): Int {
+        if (!app.settings.current.syncDownloadChapters) return 0
+        val missing = app.db.chapters().wantedButMissing()
+        if (missing.isEmpty()) return 0
+        for ((storyId, list) in missing.groupBy { it.storyId }) {
+            app.downloads.enqueue(storyId, list.map { it.url }, fromSync = true)
+        }
+        return missing.size
     }
 }

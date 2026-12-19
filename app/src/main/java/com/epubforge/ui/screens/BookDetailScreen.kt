@@ -186,7 +186,7 @@ fun BookDetailScreen(story: Story, onBack: () -> Unit) {
                             Text("The book's file isn't on this device", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 "It was imported on another device; your reading progress came across with sync. " +
-                                    "Choose the same file here to read it.",
+                                    "With ebook file sync on, the file arrives on the next sync. Or choose the same file here to read it.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
                             )

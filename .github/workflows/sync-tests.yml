@@ -55,7 +55,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/sb" && cd "$RUNNER_TEMP/sb"
           supabase init --force
-          supabase start -x studio,imgproxy,edge-runtime,logflare,vector,realtime,storage-api
+          # storage-api stays on: the ebook files live in a Supabase Storage bucket.
+          supabase start -x studio,imgproxy,edge-runtime,logflare,vector,realtime
           supabase status -o env > status.env
           sed -n 's/^\(API_URL\|ANON_KEY\|DB_URL\)=/\1=/p' status.env
           set -a; . ./status.env; set +a

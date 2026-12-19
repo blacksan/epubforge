@@ -1,6 +1,9 @@
 package com.epubforge.sync
 
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -13,8 +16,13 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import com.epubforge.data.BookFormats
+import java.io.File
 import java.io.IOException
+import javax.xml.parsers.DocumentBuilderFactory
 
 /** The sync document as stored remotely, plus an opaque version used to detect concurrent writes. */
 data class RemoteDoc(val text: String, val version: String?)
@@ -25,13 +33,51 @@ class SyncConflict : Exception("Changed on another device")
 /** Credentials were rejected; the user has to sign in again. */
 class SyncAuthError(message: String) : Exception(message)
 
+/** The storage can't hold ebook files (for example the Supabase bucket hasn't been created yet). */
+class FilesUnavailable(message: String) : Exception(message)
+
 interface SyncBackend {
     val label: String
     suspend fun check()
     suspend fun read(): RemoteDoc?
     /** Writes [text]. [previous] is what [read] returned (null if nothing existed). */
     suspend fun write(text: String, previous: RemoteDoc?)
+
+    /** The biggest file this storage accepts, in bytes. */
+    val maxFileBytes: Long get() = Long.MAX_VALUE
+    /** Whether a file of [size] bytes fits. Bigger ones are skipped with a note. */
+    fun canTake(size: Long): Boolean = size <= maxFileBytes
+
+    /** Ebook files in the sync storage: name to size in bytes (-1 if the server doesn't say). Throws [FilesUnavailable] if files can't be used. */
+    suspend fun listFiles(): Map<String, Long>
+    /** Streams [file] to the storage under [name], replacing any file of that name. */
+    suspend fun uploadFile(name: String, file: File)
+    /** Streams the stored file [name] into [dest] (written to a temporary file first, then renamed). */
+    suspend fun downloadFile(name: String, dest: File)
+    /** Deletes the stored file [name]; a file that's already gone is fine. */
+    suspend fun deleteFile(name: String)
 }
+
+/** Copies a response to [dest] through a temporary file next to it, so a dropped connection never leaves a half book. */
+internal fun saveBody(r: Response, dest: File) {
+    val body = r.body ?: throw IOException("The server sent no data.")
+    dest.parentFile?.mkdirs()
+    val tmp = File(dest.parentFile, dest.name + ".part")
+    try {
+        body.byteStream().use { input -> tmp.outputStream().use { out -> input.copyTo(out, 64 * 1024) } }
+        val expected = body.contentLength()
+        if (expected >= 0 && tmp.length() != expected) throw IOException("The download was cut short.")
+        if (dest.exists()) dest.delete()
+        if (!tmp.renameTo(dest)) {
+            tmp.copyTo(dest, overwrite = true)
+        }
+    } finally {
+        tmp.delete()
+    }
+}
+
+/** Shown in the sync status when the Supabase project lacks the ebook bucket. */
+const val SETUP_NOTE = "Run the updated setup script in Supabase to sync ebook files"
 
 private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
@@ -51,6 +97,8 @@ class WebDavBackend(
     private val base = baseUrl.trim().let { if (it.endsWith("/")) it else "$it/" }
     private val folder = base + "EpubForge/"
     private val file = folder + "library.json"
+    private val booksFolder = folder + "books/"
+    private var booksReady = false
 
     private fun req(url: String) = Request.Builder().url(url).apply {
         if (user.isNotEmpty() || password.isNotEmpty()) header("Authorization", Credentials.basic(user, password, Charsets.UTF_8))
@@ -78,6 +126,54 @@ class WebDavBackend(
         }
     }
 
+    private fun mkcol(url: String, what: String) {
+        http.newCall(req(url).method("MKCOL", null).build()).execute().use { r ->
+            if (r.code !in listOf(201, 405, 301, 409) && !r.isSuccessful) throw failure(r.code, what)
+        }
+    }
+
+    private fun ensureBooksFolder() {
+        if (booksReady) return
+        ensureFolder()
+        mkcol(booksFolder, "Creating the books folder")
+        booksReady = true
+    }
+
+    override suspend fun listFiles(): Map<String, Long> {
+        val propfind = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:getcontentlength/><d:resourcetype/></d:prop></d:propfind>"
+        return http.newCall(
+            req(booksFolder).method("PROPFIND", propfind.toRequestBody("application/xml".toMediaType())).header("Depth", "1").build()
+        ).execute().use { r ->
+            when {
+                r.code == 404 -> emptyMap()
+                r.code != 207 && !r.isSuccessful -> throw failure(r.code, "Listing the book files")
+                else -> parseListing(r.body?.string().orEmpty())
+            }
+        }
+    }
+
+    override suspend fun uploadFile(name: String, file: File) {
+        ensureBooksFolder()
+        http.newCall(req(booksFolder + encode(name)).put(file.asRequestBody(BookFormats.mime(name).toMediaType())).build()).execute().use { r ->
+            if (!r.isSuccessful) throw failure(r.code, "Uploading $name")
+        }
+    }
+
+    override suspend fun downloadFile(name: String, dest: File) {
+        http.newCall(req(booksFolder + encode(name)).get().build()).execute().use { r ->
+            if (!r.isSuccessful) throw failure(r.code, "Downloading $name")
+            saveBody(r, dest)
+        }
+    }
+
+    override suspend fun deleteFile(name: String) {
+        http.newCall(req(booksFolder + encode(name)).delete().build()).execute().use { r ->
+            if (r.code != 404 && !r.isSuccessful) throw failure(r.code, "Deleting $name")
+        }
+    }
+
+    private fun encode(name: String) = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+
     override suspend fun read(): RemoteDoc? =
         http.newCall(req(file).get().header("Cache-Control", "no-cache").build()).execute().use { r ->
             when {
@@ -103,6 +199,28 @@ class WebDavBackend(
             if (!r.isSuccessful) throw failure(r.code, "Saving the library")
         }
     }
+}
+
+/** Reads the files out of a WebDAV multistatus answer. Folders are left out; a missing length is -1. */
+internal fun parseListing(xml: String): Map<String, Long> {
+    if (xml.isBlank()) return emptyMap()
+    val factory = DocumentBuilderFactory.newInstance().apply {
+        isNamespaceAware = true
+        try { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) } catch (_: Exception) { }
+    }
+    val doc = factory.newDocumentBuilder().parse(xml.byteInputStream())
+    val out = linkedMapOf<String, Long>()
+    val responses = doc.getElementsByTagNameNS("DAV:", "response")
+    for (i in 0 until responses.length) {
+        val e = responses.item(i) as org.w3c.dom.Element
+        val href = e.getElementsByTagNameNS("DAV:", "href").item(0)?.textContent?.trim() ?: continue
+        if (href.endsWith("/") || e.getElementsByTagNameNS("DAV:", "collection").length > 0) continue
+        val raw = href.substringAfterLast('/')
+        val name = try { java.net.URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8") } catch (_: Exception) { raw }
+        if (name.isEmpty()) continue
+        out[name] = e.getElementsByTagNameNS("DAV:", "getcontentlength").item(0)?.textContent?.trim()?.toLongOrNull() ?: -1L
+    }
+    return out
 }
 
 // ---------------------------------------------------------------- Supabase
@@ -162,6 +280,9 @@ class SupabaseClient(private val http: OkHttpClient, projectUrl: String, private
     fun authed(path: String, s: SupabaseSession) = req(path).header("Authorization", "Bearer ${s.accessToken}")
 
     fun rawCall(r: Request): Pair<Int, String> = http.newCall(r).execute().use { it.code to (it.body?.string().orEmpty()) }
+
+    /** For streaming transfers; the caller closes the response. */
+    fun execute(r: Request): Response = http.newCall(r).execute()
 }
 
 class SupabaseBackend(
@@ -215,5 +336,71 @@ class SupabaseBackend(
             check(code, body, "Saving the library")
             if (SyncJson.parseToJsonElement(body).jsonArray.isEmpty()) throw SyncConflict()
         }
+    }
+
+    // ---------- ebook files (Supabase Storage, private bucket, one folder per user)
+
+    override val maxFileBytes: Long = 50L * 1024 * 1024
+
+    private val bucket = "epubforge-books"
+    private val storage = "/storage/v1"
+
+    private fun path(s: SupabaseSession, name: String) = "${s.userId}/${java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")}"
+
+    private fun storageFailure(code: Int, body: String, what: String): Exception = when {
+        code == 401 -> SyncAuthError("Supabase refused access. Sign in again.")
+        // No bucket yet, or a bucket without our policies: the setup script is older than this app.
+        body.contains("Bucket not found", ignoreCase = true) || body.contains("row-level security", ignoreCase = true) ->
+            FilesUnavailable(SETUP_NOTE)
+        code == 413 -> IOException("$what failed: the file is over Supabase's size limit.")
+        else -> IOException("$what failed (HTTP $code): ${body.take(200)}")
+    }
+
+    override suspend fun listFiles(): Map<String, Long> {
+        val s = sessionProvider()
+        val out = linkedMapOf<String, Long>()
+        var offset = 0
+        val limit = 1000
+        while (true) {
+            val payload = buildJsonObject { put("prefix", s.userId + "/"); put("limit", limit); put("offset", offset) }.toString()
+            val (code, body) = client.rawCall(client.authed("$storage/object/list/$bucket", s).post(payload.toRequestBody(JSON_TYPE)).build())
+            if (code !in 200..299) throw storageFailure(code, body, "Listing the book files")
+            val items = SyncJson.parseToJsonElement(body).jsonArray
+            for (item in items) {
+                val o = item.jsonObject
+                val name = o["name"]?.jsonPrimitive?.contentOrNull ?: continue
+                if (o["id"] == null || o["id"] is JsonNull) continue // a sub-folder
+                out[name.substringAfterLast('/')] = (o["metadata"] as? JsonObject)?.get("size")?.jsonPrimitive?.longOrNull ?: -1L
+            }
+            if (items.size < limit) break
+            offset += limit
+        }
+        return out
+    }
+
+    override suspend fun uploadFile(name: String, file: File) {
+        val s = sessionProvider()
+        val req = client.authed("$storage/object/$bucket/${path(s, name)}", s)
+            .header("x-upsert", "true")
+            .post(file.asRequestBody(BookFormats.mime(name).toMediaType()))
+            .build()
+        client.execute(req).use { r ->
+            if (!r.isSuccessful) throw storageFailure(r.code, r.body?.string().orEmpty(), "Uploading $name")
+        }
+    }
+
+    override suspend fun downloadFile(name: String, dest: File) {
+        val s = sessionProvider()
+        client.execute(client.authed("$storage/object/authenticated/$bucket/${path(s, name)}", s).get().build()).use { r ->
+            if (!r.isSuccessful) throw storageFailure(r.code, r.body?.string().orEmpty(), "Downloading $name")
+            saveBody(r, dest)
+        }
+    }
+
+    override suspend fun deleteFile(name: String) {
+        val s = sessionProvider()
+        val payload = buildJsonObject { put("prefixes", buildJsonArray { add(JsonPrimitive(s.userId + "/" + name)) }) }.toString()
+        val (code, body) = client.rawCall(client.authed("$storage/object/$bucket", s).delete(payload.toRequestBody(JSON_TYPE)).build())
+        if (code != 404 && code !in 200..299) throw storageFailure(code, body, "Deleting $name")
     }
 }

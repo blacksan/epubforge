@@ -131,7 +131,8 @@ fun SyncScreen(onBack: () -> Unit, onMove: () -> Unit = {}) {
             SettingsCard {
                 Text(
                     "Keeps your library, chapter lists, reading progress and history the same on every device. " +
-                        "Downloaded chapters stay on each device. Pick a service you control; EpubForge has no server of its own.",
+                        "Imported books are copied to your sync storage, and chapters you save for offline reading are downloaded on your other phones too. " +
+                        "Pick a service you control; EpubForge has no server of its own.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
@@ -162,11 +163,21 @@ fun SyncScreen(onBack: () -> Unit, onMove: () -> Unit = {}) {
                         state = state,
                         lastSync = s.lastSync,
                         lastError = s.lastSyncError,
+                        note = s.lastSyncNote,
                         onSync = { scope.launch { app.sync.syncNow() } },
                         onDisconnect = { scope.launch { app.sync.turnOff(); choice = SyncProvider.OFF } },
                     )
                     SwitchRow("Automatic sync", "After changes and every 6 hours", s.autoSync) { v -> scope.launch { app.settings.update { it.copy(autoSync = v) } } }
                     SwitchRow("Sync on Wi-Fi only", null, s.syncWifiOnly) { v -> scope.launch { app.settings.update { it.copy(syncWifiOnly = v) } } }
+                    SwitchRow("Sync ebook files", "Imported EPUB, PDF and other books are copied to your sync storage and to your other phones", s.syncEbookFiles) { v ->
+                        scope.launch { app.settings.update { it.copy(syncEbookFiles = v) } }
+                    }
+                    SwitchRow("Download chapters from other phones", "When another phone saves chapters for offline reading, this phone downloads them from the site too", s.syncDownloadChapters) { v ->
+                        scope.launch { app.settings.update { it.copy(syncDownloadChapters = v) } }
+                    }
+                    SwitchRow("Only on Wi-Fi", "Book files and chapter downloads wait for Wi-Fi", s.syncFilesWifiOnly) { v ->
+                        scope.launch { app.settings.update { it.copy(syncFilesWifiOnly = v) } }
+                    }
                 } else when (choice) {
                     SyncProvider.WEBDAV -> key(formVersion) { WebDavForm(
                         initialUrl = s.webdavUrl, initialUser = s.webdavUser, initialPass = app.secrets.webdavPassword, busy = busy, error = formError,
@@ -373,7 +384,7 @@ fun SyncScreen(onBack: () -> Unit, onMove: () -> Unit = {}) {
 
 @Composable
 private fun SyncStatusCard(
-    title: String, account: String, state: SyncState, lastSync: Long, lastError: String,
+    title: String, account: String, state: SyncState, lastSync: Long, lastError: String, note: String,
     onSync: () -> Unit, onDisconnect: () -> Unit,
 ) {
     run {
@@ -394,6 +405,7 @@ private fun SyncStatusCard(
             if (state is SyncState.Running) Text(state.message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             val err = (state as? SyncState.Error)?.message ?: lastError.ifBlank { null }
             if (err != null && !running) Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+            if (note.isNotBlank() && !running) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
             if (lastSync > 0) Text("Last synced ${Fmt.dateTime(lastSync)}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
         }
     }
