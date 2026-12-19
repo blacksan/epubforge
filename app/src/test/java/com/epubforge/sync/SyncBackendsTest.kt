@@ -3,6 +3,7 @@ package com.epubforge.sync
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -88,6 +89,76 @@ class SyncBackendsTest {
         val refreshed = client.refresh(a)
         assertEquals(a.userId, refreshed.userId)
         try { client.signIn(a.email, "wrong-password"); fail("bad password accepted") } catch (_: SyncAuthError) { }
+    }
+
+    private fun tempDir(): File = java.nio.file.Files.createTempDirectory("epubforge-files").toFile()
+
+    private fun randomFile(dir: File, name: String, size: Int): File =
+        File(dir, name).also { f -> f.writeBytes(ByteArray(size).also { java.util.Random().nextBytes(it) }) }
+
+    /** Upload, list, download, replace and delete on one backend. */
+    private suspend fun exerciseFiles(b: SyncBackend) {
+        val dir = tempDir()
+        val name = UUID.randomUUID().toString().replace("-", "") + ".epub"
+        val src = randomFile(dir, "src.bin", 300_000)
+        assertFalse(name in b.listFiles().keys)
+        b.uploadFile(name, src)
+        assertEquals(src.length(), b.listFiles()[name])
+        val dest = File(dir, "out/downloaded.epub")
+        b.downloadFile(name, dest)
+        assertTrue(src.readBytes().contentEquals(dest.readBytes()))
+        assertFalse("no temp file may be left behind", File(dir, "out/downloaded.epub.part").exists())
+        // Uploading again replaces the file.
+        val bigger = randomFile(dir, "bigger.bin", 350_000)
+        b.uploadFile(name, bigger)
+        assertEquals(bigger.length(), b.listFiles()[name])
+        b.deleteFile(name)
+        assertFalse(name in b.listFiles().keys)
+        b.deleteFile(name) // already gone is fine
+        try { b.downloadFile(name, File(dir, "none.epub")); fail("downloaded a deleted file") } catch (_: java.io.IOException) { }
+        assertFalse(File(dir, "none.epub").exists())
+        dir.deleteRecursively()
+    }
+
+    @Test fun webdavFiles() = runBlocking<Unit> {
+        val url = env("WEBDAV_URL"); assumeTrue("WEBDAV_URL not set", url != null)
+        val user = env("WEBDAV_USER") ?: ""; val pass = env("WEBDAV_PASS") ?: ""
+        val base = url!!.trimEnd('/') + "/" + UUID.randomUUID().toString().take(8) + "/"
+        okhttp3.Request.Builder().url(base).method("MKCOL", null).header("Authorization", okhttp3.Credentials.basic(user, pass)).build()
+            .let { http.newCall(it).execute().close() }
+        val dav = WebDavBackend(http, base, user, pass)
+        dav.check()
+        assertTrue("no books folder yet", dav.listFiles().isEmpty())
+        exerciseFiles(dav)
+    }
+
+    @Test fun supabaseFilesAndIsolation() = runBlocking<Unit> {
+        val url = env("SUPABASE_URL"); val key = env("SUPABASE_ANON_KEY")
+        assumeTrue("SUPABASE_URL not set", url != null && key != null)
+        val client = SupabaseClient(http, url!!, key!!)
+        fun newUser(): SupabaseSession =
+            client.signUp("t" + UUID.randomUUID().toString().take(10) + "@example.com", "pass-" + UUID.randomUUID()) ?: error("no session")
+        val sessionA = newUser(); val sessionB = newUser()
+        val a = SupabaseBackend(client) { sessionA }
+        exerciseFiles(a)
+
+        // Each user only sees their own folder.
+        val dir = tempDir()
+        val nameA = "a" + UUID.randomUUID().toString().replace("-", "") + ".pdf"
+        val nameB = "b" + UUID.randomUUID().toString().replace("-", "") + ".pdf"
+        val b = SupabaseBackend(client) { sessionB }
+        a.uploadFile(nameA, randomFile(dir, "a.bin", 1000))
+        b.uploadFile(nameB, randomFile(dir, "b.bin", 2000))
+        assertEquals(setOf(nameA), a.listFiles().keys)
+        assertEquals(setOf(nameB), b.listFiles().keys)
+        try { b.downloadFile(nameA, File(dir, "stolen.pdf")); fail("B read A's file") } catch (_: java.io.IOException) { }
+        b.deleteFile(nameA) // silently does nothing: policies hide A's object
+        assertEquals(setOf(nameA), a.listFiles().keys)
+        a.deleteFile(nameA); b.deleteFile(nameB)
+        assertTrue(a.listFiles().isEmpty() && b.listFiles().isEmpty())
+        assertEquals(50L * 1024 * 1024, a.maxFileBytes)
+        assertFalse(a.canTake(50L * 1024 * 1024 + 1))
+        dir.deleteRecursively()
     }
 
     @Test fun setupScriptMatchesDocs() {

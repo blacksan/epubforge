@@ -72,6 +72,11 @@ data class Chapter(
     val removed: Boolean = false,
     /** Last change to read state (used by sync). */
     val updatedAt: Long = 0,
+    /**
+     * The user wants this chapter available offline (synced, so other phones download it too).
+     * Unlike [downloadedAt] it survives a missing file; only the user deleting the download clears it.
+     */
+    val wantOffline: Boolean = false,
 ) {
     val downloaded: Boolean get() = downloadedAt > 0
 }
@@ -181,6 +186,35 @@ interface ChapterDao {
     @Query("UPDATE chapters SET downloadedAt = :at WHERE storyId = :storyId AND url = :url")
     suspend fun setDownloaded(storyId: String, url: String, at: Long)
 
+    /** Records that the user wants these chapters offline (and bumps updatedAt so the intent syncs). */
+    @Query("UPDATE chapters SET wantOffline = 1, updatedAt = :at WHERE storyId = :storyId AND url IN (:urls)")
+    suspend fun markWanted(storyId: String, urls: List<String>, at: Long)
+
+    /** The user deleted these downloads: they no longer want them offline anywhere. */
+    @Query("UPDATE chapters SET wantOffline = 0, updatedAt = :at WHERE storyId = :storyId AND url IN (:urls)")
+    suspend fun markUnwanted(storyId: String, urls: List<String>, at: Long)
+
+    /** The user cancelled these queued downloads, so they're not wanted offline either (downloaded ones keep the flag). */
+    @Query("UPDATE chapters SET wantOffline = 0, updatedAt = :at WHERE storyId = :storyId AND url IN (:urls) AND downloadedAt = 0 AND wantOffline = 1")
+    suspend fun unwantCancelled(storyId: String, urls: List<String>, at: Long)
+
+    @Query(
+        """UPDATE chapters SET wantOffline = 0, updatedAt = :at WHERE downloadedAt = 0 AND wantOffline = 1
+        AND (:storyId = '' OR storyId = :storyId)
+        AND EXISTS (SELECT 1 FROM download_queue q WHERE q.storyId = chapters.storyId AND q.chapterUrl = chapters.url)"""
+    )
+    suspend fun unwantQueued(storyId: String, at: Long)
+
+    /** Web chapters wanted offline (here or on another phone) that are neither downloaded nor queued. */
+    @Query(
+        """SELECT c.* FROM chapters c JOIN stories s ON s.id = c.storyId
+        WHERE c.wantOffline = 1 AND c.downloadedAt = 0 AND c.removed = 0
+        AND s.deleted = 0 AND s.inLibrary = 1 AND s.localFile = ''
+        AND NOT EXISTS (SELECT 1 FROM download_queue q WHERE q.storyId = c.storyId AND q.chapterUrl = c.url)
+        ORDER BY c.storyId, c.position"""
+    )
+    suspend fun wantedButMissing(): List<Chapter>
+
     @Query("UPDATE chapters SET downloadedAt = 0 WHERE storyId = :storyId AND url IN (:urls)")
     suspend fun clearDownloaded(storyId: String, urls: List<String>)
 
@@ -251,7 +285,7 @@ interface QueueDao {
 
 @Database(
     entities = [Story::class, Chapter::class, HistoryEntry::class, QueuedDownload::class],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -263,7 +297,7 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "epubforge.db")
-                .addMigrations(MIGRATION_4_5)
+                .addMigrations(MIGRATION_4_5, MIGRATION_5_6)
                 // Versions 1-3 stored EPUB conversions; the offline-reader library started fresh at 4.
                 .fallbackToDestructiveMigrationFrom(1, 2, 3)
                 .build()
@@ -273,6 +307,15 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE stories ADD COLUMN localFile TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE stories ADD COLUMN readerPosition TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        /** Chapters remember that the user wants them offline, so other phones can download them too. */
+        val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chapters ADD COLUMN wantOffline INTEGER NOT NULL DEFAULT 0")
+                // Chapters that are downloaded now are the ones the user wanted offline.
+                db.execSQL("UPDATE chapters SET wantOffline = 1 WHERE downloadedAt > 0")
             }
         }
     }

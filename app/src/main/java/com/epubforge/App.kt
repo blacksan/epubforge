@@ -1,6 +1,8 @@
 package com.epubforge
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import com.epubforge.backup.BackupManager
 import com.epubforge.data.AppDatabase
 import com.epubforge.data.Secrets
@@ -43,6 +45,11 @@ class App : Application() {
     lateinit var sync: SyncManager
     lateinit var updates: UpdateManager
 
+    private var startedActivities = 0
+    /** True while any of the app's screens is visible (Android only lets visible apps start foreground services). */
+    @Volatile var isForeground = false
+        private set
+
     override fun onCreate() {
         super.onCreate()
         settings = SettingsStore(this, scope)
@@ -61,6 +68,27 @@ class App : Application() {
         books = com.epubforge.data.LocalBooks(this)
         updater = com.epubforge.update.Updater(this)
         Notifications.createChannels(this)
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                startedActivities++
+                if (startedActivities == 1) {
+                    isForeground = true
+                    // Chapters queued while we were in the background (e.g. by a background sync) wait here.
+                    scope.launch {
+                        try { if (db.queue().all().isNotEmpty()) downloads.start() } catch (_: Exception) { }
+                    }
+                }
+            }
+            override fun onActivityStopped(activity: Activity) {
+                startedActivities = maxOf(0, startedActivities - 1)
+                if (startedActivities == 0) isForeground = false
+            }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityResumed(activity: Activity) {}
+            override fun onActivityPaused(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        })
         // A download notification left behind by an earlier version or a crash; the queue below
         // posts a fresh one if there's still work to do.
         Notifications.cancelWork(this)

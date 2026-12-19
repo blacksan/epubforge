@@ -93,23 +93,35 @@ class DownloadManager(private val app: App) {
     fun logFor(storyId: String): List<String> = _logs.value[storyId] ?: emptyList()
 
     /** Queue chapters (in the given order). [front] puts them before everything else. */
-    suspend fun enqueue(storyId: String, urls: List<String>, front: Boolean = false) {
+    suspend fun enqueue(storyId: String, urls: List<String>, front: Boolean = false, fromSync: Boolean = false) {
         if (urls.isEmpty()) return
         val now = System.currentTimeMillis()
+        // The user asked for these offline: remember it so it follows them to other phones.
+        // Chapters queued because another phone wanted them already carry that intent.
+        if (!fromSync) urls.chunked(500).forEach { app.db.chapters().markWanted(storyId, it, now) }
         val prio = if (front) app.db.queue().minPriority() - 1 else 0
         val existing = snapshot.get().filter { it.storyId == storyId }.map { it.chapterUrl }.toSet()
         if (front) urls.filter { it in existing }.forEach { app.db.queue().setPriority(storyId, it, prio) }
         app.db.queue().add(urls.filterNot { it in existing }.mapIndexed { i, u -> QueuedDownload(storyId, u, now + i, prio) })
         _states.update { m -> m + urls.associate { key(storyId, it) to (m[key(storyId, it)]?.takeIf { s -> s.status == DownloadState.Status.Downloading } ?: DownloadState(DownloadState.Status.Queued)) } }
-        start()
+        // From a background sync the service may not start (Android 12+); the chapters stay in the
+        // persisted queue and App resumes it the next time the app comes to the foreground.
+        if (fromSync) startIfForeground() else start()
     }
 
-    fun start() {
-        if (paused) return
-        try {
+    /** Starts the service only while the app is visible; returns whether it was started. Never throws. */
+    fun startIfForeground(): Boolean = app.isForeground && start()
+
+    /** Starts the download service. Returns false if paused or Android refused (a background start). Never throws. */
+    fun start(): Boolean {
+        if (paused) return false
+        return try {
             ContextCompat.startForegroundService(app, Intent(app, DownloadService::class.java))
+            true
         } catch (e: Exception) {
-            // Background start not allowed; the update worker runs the queue itself.
+            // Background start not allowed (ForegroundServiceStartNotAllowedException); the queue is
+            // persisted and resumes when the app next comes to the foreground.
+            false
         }
     }
 
@@ -137,16 +149,19 @@ class DownloadManager(private val app: App) {
     }
 
     suspend fun cancel(storyId: String, url: String) {
+        app.db.chapters().unwantCancelled(storyId, listOf(url), System.currentTimeMillis())
         app.db.queue().remove(storyId, url)
         if (_status.value.chapterUrl == url && _status.value.storyId == storyId) currentEngine?.cancel()
     }
 
     suspend fun cancelStory(storyId: String) {
+        app.db.chapters().unwantQueued(storyId, System.currentTimeMillis())
         app.db.queue().removeStory(storyId)
         if (_status.value.storyId == storyId) currentEngine?.cancel()
     }
 
     suspend fun clear() {
+        app.db.chapters().unwantQueued("", System.currentTimeMillis())
         app.db.queue().clear()
         currentEngine?.cancel()
     }
@@ -363,10 +378,17 @@ class DownloadService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         val app = application as App
-        ServiceCompat.startForeground(
-            this, Notifications.ID_WORK, Notifications.work(this, app.downloads.status.value, 0),
-            if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
-        )
+        try {
+            ServiceCompat.startForeground(
+                this, Notifications.ID_WORK, Notifications.work(this, app.downloads.status.value, 0),
+                if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
+            )
+        } catch (e: Exception) {
+            // Android refused to make this a foreground service (started from the background).
+            // The queue stays persisted and is resumed when the app is next opened.
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!running) {
             running = true
             lifecycleScope.launch {

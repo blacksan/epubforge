@@ -1,6 +1,8 @@
 package com.epubforge.sync
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -11,6 +13,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.epubforge.App
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -131,10 +134,15 @@ class SyncManager(private val app: App) {
             try {
                 _state.value = SyncState.Running("Connecting to ${backend.label}")
                 runSync(backend)
-                app.settings.update { it.copy(lastSync = System.currentTimeMillis(), lastSyncError = "") }
+                val notes = afterMerge(backend)
+                app.settings.update { it.copy(lastSync = System.currentTimeMillis(), lastSyncError = "", lastSyncNote = notes.joinToString("\n")) }
                 _state.value = SyncState.Idle
                 android.util.Log.i(TAG, "sync done with ${backend.label}")
                 Result.success(Unit)
+            } catch (e: CancellationException) {
+                // Another sync replaced this one (or the app closed): not an error to show.
+                _state.value = SyncState.Idle
+                throw e
             } catch (e: Exception) {
                 val msg = e.message ?: e.javaClass.simpleName
                 android.util.Log.w(TAG, "sync failed: $msg", e)
@@ -143,6 +151,37 @@ class SyncManager(private val app: App) {
                 Result.failure(e)
             }
         }
+    }
+
+    /** True when book files and chapter downloads may use the network now (the Wi-Fi-only setting). */
+    fun transfersAllowed(): Boolean {
+        if (!app.settings.current.syncFilesWifiOnly) return true
+        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    /**
+     * After the library is merged: queue chapters other phones saved offline, then sync ebook files.
+     * Nothing here fails the sync; problems come back as short notes for the status card.
+     */
+    private suspend fun afterMerge(backend: SyncBackend): List<String> {
+        val s = app.settings.current
+        if (!s.syncEbookFiles && !s.syncDownloadChapters) return emptyList()
+        if (!transfersAllowed()) return listOf("Ebook files and chapter downloads wait for Wi-Fi")
+        if (s.syncDownloadChapters) {
+            try {
+                val n = merge.queueOfflineChapters()
+                if (n > 0) android.util.Log.i(TAG, "queued $n chapters saved on other phones")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "queueing chapters failed: ${e.message}", e)
+            }
+        }
+        if (!s.syncEbookFiles) return emptyList()
+        return BookFileSync(app, backend) { _state.value = SyncState.Running(it) }.run()
     }
 
     private suspend fun runSync(backend: SyncBackend) {
@@ -187,7 +226,7 @@ class SyncManager(private val app: App) {
     suspend fun turnOff() {
         WorkManager.getInstance(app).cancelUniqueWork("sync-periodic")
         WorkManager.getInstance(app).cancelUniqueWork("sync-now")
-        app.settings.update { it.copy(syncProvider = SyncProvider.OFF, lastSyncError = "") }
+        app.settings.update { it.copy(syncProvider = SyncProvider.OFF, lastSyncError = "", lastSyncNote = "") }
         _state.value = SyncState.Idle
     }
 

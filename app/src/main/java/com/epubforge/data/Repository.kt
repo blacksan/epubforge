@@ -126,7 +126,11 @@ class Repository(private val app: App) {
         val ch = db.chapters().list(storyId).firstOrNull { norm(it.url) == norm(c.url) }
         val url = ch?.url ?: c.url
         storage.saveChapter(storyId, url, c.title.ifBlank { ch?.title ?: "" }, c.body, c.images)
-        db.chapters().setDownloaded(storyId, url, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        db.chapters().setDownloaded(storyId, url, now)
+        // A chapter saved here is a chapter the user wants offline; other phones follow through sync.
+        db.chapters().markWanted(storyId, listOf(url), now)
+        app.sync.requestSync()
     }
 
     suspend fun downloadCover(story: Story) = withContext(Dispatchers.IO) {
@@ -189,6 +193,9 @@ class Repository(private val app: App) {
     suspend fun deleteDownloads(storyId: String, urls: List<String>) = withContext(Dispatchers.IO) {
         urls.forEach { storage.deleteChapter(storyId, it) }
         db.chapters().clearDownloaded(storyId, urls)
+        val now = System.currentTimeMillis()
+        urls.chunked(500).forEach { db.chapters().markUnwanted(storyId, it, now) }
+        app.sync.requestSync()
     }
 
     suspend fun removeFromLibrary(story: Story) = withContext(Dispatchers.IO) {

@@ -270,11 +270,18 @@ log "backup: $(e2e_log)"
 A exec-out run-as $PKG cat files/e2e-backup.zip > "$OUT/backup.zip"
 unzip -l "$OUT/backup.zip" > "$OUT/backup_contents.txt" 2>&1; log "backup zip entries: $(grep -c 'stories/' "$OUT/backup_contents.txt")"
 
+chapter_files() { A shell "run-as $PKG sh -c 'find files/stories -name \"*.xhtml\" 2>/dev/null | wc -l'" | tr -d '\r '; }
+FIRST_CHAPTERS=$(chapter_files)
+log "first device: downloaded chapter files: $FIRST_CHAPTERS, marked offline in the library: $(grep -o '"offline":true' "$DAV_ROOT/EpubForge/library.json" 2>/dev/null | wc -l)"
+
 # A "second device": wipe the app, connect the same WebDAV, and the library should come back.
 A shell pm clear $PKG >/dev/null; sleep 2
 A shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
 connect_webdav second
 library_story; shot story_from_webdav
+# Chapters saved on the first device are downloaded from the site on this one too.
+for i in $(seq 1 24); do [ "$(chapter_files)" -ge "$FIRST_CHAPTERS" ] 2>/dev/null && break; sleep 5; done
+log "second device: downloaded chapter files: $(chapter_files) (first device had $FIRST_CHAPTERS)"
 A shell run-as $PKG ls files/stories > "$OUT/after_webdav.txt" 2>&1
 
 # Restore the backup file on top: downloaded chapters come back too.
@@ -328,6 +335,29 @@ open_book() { # title regex
 }
 open_book "The Keeper.s Log" epub
 open_book "sample" pdf
+
+# 10b. Imported books travel through sync as files: upload from this phone, then a fresh phone gets them.
+A shell pm clear $PKG >/dev/null; sleep 2
+A shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
+connect_webdav books_a
+for f in keepers-log.epub sample.pdf; do
+  A push "${SITE_DIR:-site}/$f" /data/local/tmp/$f >/dev/null
+  A shell run-as $PKG cp /data/local/tmp/$f files/$f
+  A shell am broadcast -n $PKG/.DebugHooks -a com.epubforge.debug.IMPORT --es file $f >/dev/null; sleep 5
+done
+A logcat -c
+A shell am broadcast -n $PKG/.DebugHooks -a com.epubforge.debug.SYNC >/dev/null; sleep 12
+log "sync with books: $(A logcat -d -s E2E:I | grep SYNC | tail -1)"
+if [ -n "${DAV_ROOT:-}" ]; then
+  log "webdav books folder: $(ls -l "$DAV_ROOT/EpubForge/books" 2>&1 | tail -n +2 | awk '{print $5, $9}' | tr '\n' ';')"
+fi
+A shell pm clear $PKG >/dev/null; sleep 2
+A shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
+connect_webdav books_b
+sleep 10
+log "other phone: book files on disk: $(A shell "run-as $PKG sh -c 'ls -l files/stories/*/book'" | tr -d '\r' | grep -E 'epub|pdf' | awk '{print $5, $8}' | tr '\n' ';')"
+to_tabs; tap "Library" last; sleep 2; shot library_books_from_sync
+open_book "The Keeper.s Log" epub
 A logcat -d | grep -E "DIAG ready" | tail -2 | cut -c1-300 | while read l; do log "$l"; done
 # 11. In-app updater: pretend to be 1.0.0, find the latest real release, download it.
 if [ -n "${E2E_REPO:-}" ]; then
