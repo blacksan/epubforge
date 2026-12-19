@@ -120,7 +120,7 @@ class SyncBackendsTest {
         dir.deleteRecursively()
     }
 
-    @Test fun webdavFiles() = runBlocking {
+    @Test fun webdavFiles() = runBlocking<Unit> {
         val url = env("WEBDAV_URL"); assumeTrue("WEBDAV_URL not set", url != null)
         val user = env("WEBDAV_USER") ?: ""; val pass = env("WEBDAV_PASS") ?: ""
         val base = url!!.trimEnd('/') + "/" + UUID.randomUUID().toString().take(8) + "/"
@@ -132,7 +132,7 @@ class SyncBackendsTest {
         exerciseFiles(dav)
     }
 
-    @Test fun supabaseFilesAndIsolation() = runBlocking {
+    @Test fun supabaseFilesAndIsolation() = runBlocking<Unit> {
         val url = env("SUPABASE_URL"); val key = env("SUPABASE_ANON_KEY")
         assumeTrue("SUPABASE_URL not set", url != null && key != null)
         val client = SupabaseClient(http, url!!, key!!)
