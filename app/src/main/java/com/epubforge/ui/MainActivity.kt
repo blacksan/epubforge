@@ -88,6 +88,7 @@ import com.epubforge.ui.screens.DownloadsScreen
 import com.epubforge.ui.screens.HistoryScreen
 import com.epubforge.ui.screens.LibraryScreen
 import com.epubforge.ui.screens.MoreScreen
+import com.epubforge.ui.screens.MoveScreen
 import com.epubforge.ui.screens.OptionsScreen
 import com.epubforge.ui.screens.SettingsScreen
 import com.epubforge.ui.screens.StoryScreen
@@ -105,6 +106,8 @@ class MainActivity : ComponentActivity() {
     private val incoming = mutableStateOf<String?>(null)
     private val incomingFiles = mutableStateOf<List<android.net.Uri>>(emptyList())
     private val navRequest = mutableStateOf<String?>(null)
+    // A transfer code opened as a link (from a camera app), until the move screen has taken it.
+    private val movePayload = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -117,6 +120,7 @@ class MainActivity : ComponentActivity() {
                 AppRoot(
                     incoming.value, { incoming.value = null }, navRequest.value, { navRequest.value = null },
                     incomingFiles.value, { incomingFiles.value = emptyList() },
+                    movePayload.value, { movePayload.value = null },
                 )
             }
         }
@@ -131,6 +135,11 @@ class MainActivity : ComponentActivity() {
         intent ?: return
         intent.getStringExtra(EXTRA_TAB)?.let { navRequest.value = it }
         intent.getStringExtra(EXTRA_STORY)?.let { navRequest.value = "story/$it" }
+        // Move to a new phone: the QR code opened from a camera app.
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "epubforge" && intent.data?.host == "move") {
+            movePayload.value = intent.dataString
+            return
+        }
         // Ebook files opened or shared from a file manager or another app.
         val files = when (intent.action) {
             Intent.ACTION_VIEW -> listOfNotNull(intent.data?.takeIf { it.scheme == "content" || it.scheme == "file" })
@@ -158,6 +167,7 @@ class MainActivity : ComponentActivity() {
 private fun AppRoot(
     incoming: String?, consumeIncoming: () -> Unit, navRequest: String?, consumeNav: () -> Unit,
     incomingFiles: List<android.net.Uri>, consumeFiles: () -> Unit,
+    movePayload: String?, consumeMovePayload: () -> Unit,
 ) {
     val context = LocalContext.current
     val nav = rememberNavController()
@@ -208,6 +218,9 @@ private fun AppRoot(
     }
     LaunchedEffect(incoming) {
         if (incoming != null) { addUrl = incoming; consumeIncoming() }
+    }
+    LaunchedEffect(movePayload) {
+        if (movePayload != null && nav.currentDestination?.route?.startsWith("move") != true) nav.navigate("move?mode=receive")
     }
     LaunchedEffect(navRequest) {
         if (navRequest != null) {
@@ -265,7 +278,7 @@ private fun AppRoot(
                 ) {
                     val openStory: (String) -> Unit = { nav.navigate("story/$it") }
                     composable("library") {
-                        LibraryScreen(onOpenStory = openStory, onAdd = { addUrl = "" }, onImport = { pickBooks.launch(com.epubforge.data.BookFormats.mimeTypes) })
+                        LibraryScreen(onOpenStory = openStory, onAdd = { addUrl = "" }, onImport = { pickBooks.launch(com.epubforge.data.BookFormats.mimeTypes) }, onSetUpFromPhone = { nav.navigate("move?mode=receive") })
                     }
                     composable("updates") { UpdatesScreen(onOpenStory = openStory) }
                     composable("history") { HistoryScreen(onOpenStory = openStory) }
@@ -275,7 +288,15 @@ private fun AppRoot(
                         StoryScreen(storyId = entry.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() })
                     }
                     composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
-                    composable("sync") { SyncScreen(onBack = { nav.popBackStack() }) }
+                    composable("sync") { SyncScreen(onBack = { nav.popBackStack() }, onMove = { nav.navigate("move") }) }
+                    composable("move?mode={mode}", arguments = listOf(navArgument("mode") { type = NavType.StringType; defaultValue = "" })) { entry ->
+                        MoveScreen(
+                            startReceive = entry.arguments?.getString("mode") == "receive",
+                            payload = movePayload, onPayloadConsumed = consumeMovePayload,
+                            onBack = { nav.popBackStack() },
+                            onOpenLibrary = { nav.navigateTab("library") },
+                        )
+                    }
                     composable("options") { OptionsScreen(onBack = { nav.popBackStack() }) }
                     composable("about") { AboutScreen(onBack = { nav.popBackStack() }) }
                 }
