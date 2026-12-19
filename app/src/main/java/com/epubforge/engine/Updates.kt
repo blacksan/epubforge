@@ -116,7 +116,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         val n = NotificationCompat.Builder(applicationContext, Notifications.CHANNEL_WORK)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_forge)
             .setContentTitle("Checking for new chapters")
             .setOngoing(true)
             .setProgress(0, 0, true)

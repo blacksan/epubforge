@@ -38,6 +38,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
+import com.epubforge.R
 import com.epubforge.ui.designsystem.icon.ForgeIcons
 
 /** Height of the floating header and bottom bar pills (mock-up: 68 px). */
@@ -90,16 +97,26 @@ fun FloatingPill(modifier: Modifier = Modifier, content: @Composable RowScope.()
 }
 
 /**
- * The EpubForge mark in the header's left slot: the duotone open book in a tinted 52 dp circle, the same size as the
- * round action on the right so the title stays centred. Decorative.
+ * The EpubForge logo in the header's left slot, 52 dp like the round action on the right so the title stays centred.
+ * Decorative.
  */
 @Composable
 fun BrandMark(modifier: Modifier = Modifier) {
-    Box(
-        modifier.size(PillButtonSize).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(ForgeIcons.Book, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+    AppLogo(modifier.size(PillButtonSize))
+}
+
+/**
+ * The app logo (the launcher icon): its yellow disc with the book and FORGE banner. The launcher foreground is a 108 dp
+ * canvas whose artwork sits in the middle 72 dp, so it is drawn at 1.5x the disc and clipped.
+ */
+@Composable
+fun AppLogo(modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier.clip(CircleShape).background(colorResource(R.color.ic_launcher_background)), contentAlignment = Alignment.Center) {
+        Image(
+            painterResource(R.drawable.ic_launcher_foreground),
+            contentDescription = null,
+            modifier = Modifier.requiredSize(maxWidth * 1.5f),
+        )
     }
 }
 

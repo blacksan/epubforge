@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import com.epubforge.ui.designsystem.component.AppCard
+import com.epubforge.ui.designsystem.component.AppLogo
 import com.epubforge.ui.designsystem.component.IconRow
 import com.epubforge.ui.designsystem.component.PillIconButton
 import com.epubforge.ui.designsystem.component.RowGroup
@@ -125,7 +126,7 @@ fun MoreScreen(onNavigate: (String) -> Unit, onImport: () -> Unit) {
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             AppCard(Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp).fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    TintedIcon(ForgeIcons.Book, MaterialTheme.colorScheme.primary, size = 76.dp, iconSize = 42.dp)
+                    AppLogo(Modifier.size(84.dp))
                     Spacer(Modifier.height(10.dp))
                     Text("EpubForge", style = MaterialTheme.typography.headlineSmall)
                     Text(
