@@ -183,15 +183,30 @@ class SyncManager(private val app: App) {
         }
     }
 
-    suspend fun disconnect() {
+    /** Stops syncing but keeps the saved login, so choosing the provider again is one tap. */
+    suspend fun turnOff() {
         WorkManager.getInstance(app).cancelUniqueWork("sync-periodic")
         WorkManager.getInstance(app).cancelUniqueWork("sync-now")
-        if (app.settings.current.syncProvider == SyncProvider.SUPABASE) {
-            storedSession()?.let { s -> withContext(Dispatchers.IO) { supabaseClient().signOut(s) } }
+        app.settings.update { it.copy(syncProvider = SyncProvider.OFF, lastSyncError = "") }
+        _state.value = SyncState.Idle
+    }
+
+    /** Deletes the saved login of one provider (signing out of Supabase on the server, if it answers). */
+    suspend fun forget(provider: Int) {
+        if (app.settings.current.syncProvider == provider) turnOff()
+        when (provider) {
+            SyncProvider.WEBDAV -> {
+                app.secrets.webdavPassword = ""
+                app.settings.update { it.copy(webdavUrl = "", webdavUser = "") }
+            }
+            SyncProvider.SUPABASE -> {
+                storedSession()?.let { s ->
+                    withContext(Dispatchers.IO) { try { supabaseClient().signOut(s) } catch (_: Exception) { } }
+                }
+                storeSession(null)
+                app.settings.update { it.copy(supabaseUrl = "", supabaseKey = "", supabaseEmail = "") }
+            }
         }
-        storeSession(null)
-        app.secrets.webdavPassword = ""
-        app.settings.update { it.copy(syncProvider = SyncProvider.OFF, lastSyncError = "", lastSync = 0) }
         _state.value = SyncState.Idle
     }
 }

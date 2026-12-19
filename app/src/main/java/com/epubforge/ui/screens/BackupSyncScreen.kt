@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -60,6 +61,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
 import com.epubforge.sync.SupabaseSetup
+import com.epubforge.sync.SyncAuthError
+import com.epubforge.ui.designsystem.component.IconRow
+import com.epubforge.ui.designsystem.component.RowGroup
+import com.epubforge.ui.designsystem.icon.ForgeIcons
+import androidx.compose.runtime.key
 import com.epubforge.sync.SyncProvider
 import com.epubforge.sync.SyncState
 import com.epubforge.sync.WebDavBackend
@@ -71,7 +77,7 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SyncScreen(onBack: () -> Unit) {
+fun SyncScreen(onBack: () -> Unit, onMove: () -> Unit = {}) {
     val context = LocalContext.current
     val app = context.app
     val scope = rememberCoroutineScope()
@@ -82,6 +88,8 @@ fun SyncScreen(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    // Bumped when a saved login is forgotten, so the form starts empty again.
+    var formVersion by remember { mutableStateOf(0) }
 
     // ---------- local backup launchers
     var backupBusy by remember { mutableStateOf(false) }
@@ -136,7 +144,7 @@ fun SyncScreen(onBack: () -> Unit) {
                             onClick = {
                                 formError = null
                                 if (p == SyncProvider.OFF && s.syncProvider != SyncProvider.OFF) {
-                                    scope.launch { app.sync.disconnect() }
+                                    scope.launch { app.sync.turnOff() }
                                 }
                                 choice = p
                             },
@@ -155,13 +163,15 @@ fun SyncScreen(onBack: () -> Unit) {
                         lastSync = s.lastSync,
                         lastError = s.lastSyncError,
                         onSync = { scope.launch { app.sync.syncNow() } },
-                        onDisconnect = { scope.launch { app.sync.disconnect(); choice = SyncProvider.OFF } },
+                        onDisconnect = { scope.launch { app.sync.turnOff(); choice = SyncProvider.OFF } },
                     )
                     SwitchRow("Automatic sync", "After changes and every 6 hours", s.autoSync) { v -> scope.launch { app.settings.update { it.copy(autoSync = v) } } }
                     SwitchRow("Sync on Wi-Fi only", null, s.syncWifiOnly) { v -> scope.launch { app.settings.update { it.copy(syncWifiOnly = v) } } }
                 } else when (choice) {
-                    SyncProvider.WEBDAV -> WebDavForm(
-                        initialUrl = s.webdavUrl, initialUser = s.webdavUser, busy = busy, error = formError,
+                    SyncProvider.WEBDAV -> key(formVersion) { WebDavForm(
+                        initialUrl = s.webdavUrl, initialUser = s.webdavUser, initialPass = app.secrets.webdavPassword, busy = busy, error = formError,
+                        canForget = s.webdavUrl.isNotBlank() || s.webdavUser.isNotBlank() || app.secrets.webdavPassword.isNotBlank(),
+                        onForget = { scope.launch { app.sync.forget(SyncProvider.WEBDAV); formError = null; formVersion++ } },
                         onConnect = { url, user, pass ->
                             busy = true; formError = null
                             scope.launch {
@@ -177,9 +187,23 @@ fun SyncScreen(onBack: () -> Unit) {
                                 busy = false
                             }
                         },
-                    )
-                    SyncProvider.SUPABASE -> SupabaseForm(
+                    ) }
+                    SyncProvider.SUPABASE -> key(formVersion) { SupabaseForm(
                         initialUrl = s.supabaseUrl, initialKey = s.supabaseKey, initialEmail = s.supabaseEmail, busy = busy, error = formError, notice = notice,
+                        hasSession = app.sync.storedSession() != null,
+                        canForget = s.supabaseUrl.isNotBlank() || s.supabaseKey.isNotBlank() || s.supabaseEmail.isNotBlank() || app.sync.storedSession() != null,
+                        onForget = { scope.launch { app.sync.forget(SyncProvider.SUPABASE); formError = null; notice = null; formVersion++ } },
+                        onReconnect = {
+                            busy = true; formError = null; notice = null
+                            scope.launch {
+                                app.settings.update { it.copy(syncProvider = SyncProvider.SUPABASE, lastSyncError = "") }
+                                app.sync.connect().onFailure { e ->
+                                    // Only a rejected sign-in sends the user back to the form; other failures show in the status card.
+                                    if (e is SyncAuthError) { app.sync.turnOff(); formError = e.message }
+                                }
+                                busy = false
+                            }
+                        },
                         onSubmit = { url, key, email, pass, create ->
                             busy = true; formError = null; notice = null
                             scope.launch {
@@ -203,7 +227,7 @@ fun SyncScreen(onBack: () -> Unit) {
                                 busy = false
                             }
                         },
-                    )
+                    ) }
                     else -> Unit
                 }
             }
@@ -263,6 +287,21 @@ fun SyncScreen(onBack: () -> Unit) {
                 }
             }
 
+
+            // ================= Move to a new phone
+            SectionTitle("New phone")
+            RowGroup(
+                Modifier.padding(horizontal = 16.dp),
+                rows = listOf(
+                    {
+                        IconRow(
+                            ForgeIcons.Sync, "Move to a new phone",
+                            "Copy your library, settings and sync logins to another phone with a QR code",
+                            onClick = onMove,
+                        )
+                    },
+                ),
+            )
 
             // ================= Android backup
             SectionTitle("Android backup")
@@ -377,10 +416,13 @@ private fun PasswordField(value: String, onChange: (String) -> Unit, label: Stri
 }
 
 @Composable
-private fun WebDavForm(initialUrl: String, initialUser: String, busy: Boolean, error: String?, onConnect: (String, String, String) -> Unit) {
+private fun WebDavForm(
+    initialUrl: String, initialUser: String, initialPass: String, busy: Boolean, error: String?,
+    canForget: Boolean, onForget: () -> Unit, onConnect: (String, String, String) -> Unit,
+) {
     var url by remember { mutableStateOf(initialUrl) }
     var user by remember { mutableStateOf(initialUser) }
-    var pass by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf(initialPass) }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             "Works with Nextcloud, ownCloud, Koofr, pCloud, Box, most NAS boxes and any WebDAV server. " +
@@ -399,12 +441,14 @@ private fun WebDavForm(initialUrl: String, initialUser: String, busy: Boolean, e
             Button(onClick = { onConnect(url, user, pass) }, enabled = !busy && url.startsWith("http")) { Text(if (busy) "Connecting…" else "Connect") }
             if (busy) { Spacer(Modifier.width(12.dp)); LoadingSpinner(Modifier.size(32.dp)) }
         }
+        if (canForget) TextButton(onClick = onForget, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Forget login") }
     }
 }
 
 @Composable
 private fun SupabaseForm(
     initialUrl: String, initialKey: String, initialEmail: String, busy: Boolean, error: String?, notice: String?,
+    hasSession: Boolean, canForget: Boolean, onForget: () -> Unit, onReconnect: () -> Unit,
     onSubmit: (url: String, key: String, email: String, password: String, create: Boolean) -> Unit,
 ) {
     var url by remember { mutableStateOf(initialUrl) }
@@ -432,10 +476,17 @@ private fun SupabaseForm(
         if (notice != null) Text(notice, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
         if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         val ready = !busy && url.startsWith("http") && key.isNotBlank() && email.contains("@") && pass.length >= 6
+        // A saved sign-in that still matches the fields reconnects in one tap, without the password.
+        val unchanged = url.trim().trimEnd('/') == initialUrl.trim().trimEnd('/') && key.trim() == initialKey && email.trim() == initialEmail
+        if (hasSession && unchanged) {
+            Text("Signed in earlier as $initialEmail.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Button(onClick = onReconnect, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (busy) "Connecting…" else "Connect") }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onSubmit(url, key, email, pass, false) }, enabled = ready) { Text("Sign in") }
             OutlinedButton(onClick = { onSubmit(url, key, email, pass, true) }, enabled = ready) { Text("Create account") }
             if (busy) LoadingSpinner(Modifier.size(32.dp))
         }
+        if (canForget) TextButton(onClick = onForget, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Forget login") }
     }
 }
