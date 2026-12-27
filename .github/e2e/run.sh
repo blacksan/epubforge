@@ -336,21 +336,28 @@ open_book() { # title regex
 open_book "The Keeper.s Log" epub
 open_book "sample" pdf
 
-# 10a. Share an imported book's file (crashed on a real phone in 1.6.0).
-share_book() { # title regex, tag
-  to_tabs; tap "Library" last; sleep 2
-  tap "$1" && sleep 3
-  A logcat -c
-  tap "More" last && sleep 1 && shot "share_menu_$2"
-  tap "Share file" && sleep 3 && shot "share_sheet_$2"
-  if A shell pidof $PKG >/dev/null; then log "share $2: app still running"; else log "share $2: APP DIED"; fi
-  A logcat -d -b crash | head -40 | while read -r l; do log "crash: ${l:0:240}"; done
-  A logcat -d | grep -E "AndroidRuntime|FATAL|Exception" | head -20 | while read -r l; do log "log: ${l:0:240}"; done
-  A shell input keyevent KEYCODE_BACK; sleep 1; A shell input keyevent KEYCODE_BACK; sleep 1
-  A shell am start -n $PKG/.ui.MainActivity >/dev/null; sleep 3
+# 10a. Open a menu and press the system Back button (crashed on a real phone in 1.6.0), then share a book file.
+crash_report() { # tag
+  if A shell pidof $PKG >/dev/null; then log "$1: app still running"; else log "$1: APP DIED"; fi
+  A logcat -d -b crash | head -60 | while read -r l; do log "crash: ${l:0:260}"; done
 }
-share_book "The Keeper.s Log" epub
-share_book "sample" pdf
+menu_back() { # tag, menu button regex
+  A logcat -c
+  tap "$2" last && sleep 1 && shot "menu_open_$1"
+  A shell input keyevent KEYCODE_BACK; sleep 2; shot "menu_back_$1"
+  crash_report "menu+back $1"
+  A shell pidof $PKG >/dev/null || { A shell am start -n $PKG/.ui.MainActivity >/dev/null; sleep 4; }
+}
+to_tabs; tap "Library" last; sleep 2
+tap "The Keeper.s Log" && sleep 3 && menu_back book_page "More"
+to_tabs; tap "Library" last; sleep 2
+menu_back library_sort "Sort and display"
+to_tabs; tap "Library" last; sleep 2
+tap "The Keeper.s Log" && sleep 3
+A logcat -c; tap "More" last && sleep 1 && tap "Share file" && sleep 3 && shot share_sheet
+crash_report "share file"
+A shell input keyevent KEYCODE_BACK; sleep 1
+A shell pidof $PKG >/dev/null || { A shell am start -n $PKG/.ui.MainActivity >/dev/null; sleep 4; }
 
 # 10b. Imported books travel through sync as files: upload from this phone, then a fresh phone gets them.
 A shell pm clear $PKG >/dev/null; sleep 2
