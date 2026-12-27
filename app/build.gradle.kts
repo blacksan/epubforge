@@ -174,6 +174,10 @@ dependencies {
     implementation("androidx.core:core-ktx:1.18.0")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.navigation:navigation-compose:2.9.6")
+    // Pulled in by activity and Compose at 1.0/1.1, which crash when a menu or sheet closes during a back swipe
+    // ("This input is not added to any dispatcher"). Fixed in 1.2.0 (b/515890298).
+    implementation("androidx.navigationevent:navigationevent:1.2.0")
+    implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
     implementation("androidx.lifecycle:lifecycle-service:2.10.0")

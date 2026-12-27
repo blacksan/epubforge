@@ -35,8 +35,9 @@ verdict() { # name, text expected on screen afterwards
   focus=$(A shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r')
   shot "$1"
   if [ "$pid" != "$PID" ]; then log "FAIL $1: APP DIED (pid $PID -> ${pid:-none})"; FAILED=1
+  elif [ -z "$2" ]; then log "PASS $1 (alive; focus ${focus##* })"
   elif ! echo "$focus" | grep -q "$PKG"; then log "FAIL $1: app left the screen: $focus"; FAILED=1
-  elif [ -n "$2" ] && ! find_node "$2" >/dev/null; then log "FAIL $1: '$2' not on screen"; FAILED=1
+  elif ! find_node "$2" >/dev/null; then log "FAIL $1: '$2' not on screen"; FAILED=1
   else log "PASS $1"; fi
   A logcat -d -b crash -v brief | head -45 | while read -r l; do log "crash: ${l:0:230}"; done
   A logcat -c
@@ -50,7 +51,16 @@ BOOK="The Keeper.s Log.*"
 
 fresh; tap "$BOOK"; sleep 2;               swipe_back; verdict page_slow "Library"
 fresh; tap "$BOOK"; sleep 2;               quick_back; verdict page_quick "Library"
-fresh; tap "$BOOK"; sleep 2; tap "More";   swipe_back; verdict book_menu_slow "Library|Remove from library|More"
+for n in 1 2 3 4; do
+  fresh; tap "$BOOK"; sleep 2; tap "More"; swipe_back; verdict book_menu_slow_$n "Library|Remove from library|More"
+done
+for n in 1 2 3; do
+  fresh; tap "Sort and display";           swipe_back; verdict sort_menu_slow_$n ""
+done
+for n in 1 2; do
+  fresh; tap "Add story";                  swipe_back; verdict add_sheet_slow_$n ""
+done
+fresh; tap "$BOOK"; sleep 2; tap "More"; tap "Remove from library"; swipe_back; verdict remove_dialog_slow "Library|More|Cancel"
 fresh; tap "$BOOK"; sleep 2; tap "More";   quick_back; verdict book_menu_quick "Library|Remove from library|More"
 fresh; tap "$BOOK"; sleep 2; tap "More";   A shell input keyevent KEYCODE_BACK; sleep 2; verdict book_menu_key "More"
 fresh; tap "Sort and display";             A shell input keyevent KEYCODE_BACK; sleep 2; verdict sort_menu_key "Library"
