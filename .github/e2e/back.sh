@@ -58,7 +58,8 @@ for n in 1 2 3; do
   fresh; tap "Sort and display";           swipe_back; verdict sort_menu_slow_$n ""
 done
 for n in 1 2; do
-  fresh; tap "Add story";                  swipe_back; verdict add_sheet_slow_$n ""
+  fresh
+  if tap "Add story"; then swipe_back; verdict add_sheet_slow_$n ""; else log "FAIL add_sheet_slow_$n: button not found"; FAILED=1; fi
 done
 fresh; tap "$BOOK"; sleep 2; tap "More"; tap "Remove from library"; swipe_back; verdict remove_dialog_slow "Library|More|Cancel"
 fresh; tap "$BOOK"; sleep 2; tap "More";   quick_back; verdict book_menu_quick "Library|Remove from library|More"
