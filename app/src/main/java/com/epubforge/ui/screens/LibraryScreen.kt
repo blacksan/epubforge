@@ -129,7 +129,8 @@ fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, onImport: ()
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = onAdd,
-                icon = { Icon(ForgeIcons.Add, null) },
+                // Material hides the text of an extended button from screen readers and expects the name on the icon.
+                icon = { Icon(ForgeIcons.Add, "Add story") },
                 text = { Text("Add story") },
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,

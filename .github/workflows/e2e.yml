@@ -11,6 +11,14 @@ on:
         description: Build the app from this commit (tests stay current), e.g. to measure an older version
         required: false
         default: ""
+      script:
+        description: Which test to run (run.sh = everything, back.sh = back gesture with menus)
+        required: false
+        default: run.sh
+      api:
+        description: Android API level of the emulator
+        required: false
+        default: "34"
 
 permissions:
   contents: read
@@ -100,13 +108,13 @@ jobs:
           SITE_DIR: ${{ runner.temp }}/site
           E2E_REPO: ${{ github.repository }}
         with:
-          api-level: 34
+          api-level: ${{ inputs.api }}
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          disable-animations: true
+          disable-animations: ${{ inputs.script == 'run.sh' }}
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: timeout 2700 bash .github/e2e/run.sh || true
+          script: timeout 2700 bash .github/e2e/${{ inputs.script }} ${{ inputs.script == 'run.sh' && '|| true' || '' }}
 
       - uses: actions/upload-artifact@v4
         if: always()
