@@ -124,7 +124,7 @@ fun SyncScreen(onBack: () -> Unit, onMove: () -> Unit = {}) {
     var frequencyDialog by remember { mutableStateOf(false) }
 
     SubScreen("Backup and sync", onBack) { mod ->
-        Column(mod.verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
+        Column(mod.padding(bottom = 32.dp)) {
 
             // ================= Sync
             SectionTitle("Sync between devices")

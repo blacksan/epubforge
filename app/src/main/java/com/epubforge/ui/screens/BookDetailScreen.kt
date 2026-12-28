@@ -40,6 +40,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
 import com.epubforge.ui.designsystem.component.AppCard
+import com.epubforge.ui.designsystem.component.HidingHeader
+import com.epubforge.ui.designsystem.component.rememberHeaderScroll
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.epubforge.ui.designsystem.component.PillIconButton
 import com.epubforge.ui.designsystem.component.StatusPill
 import com.epubforge.ui.designsystem.component.TintedIcon
@@ -103,9 +106,11 @@ fun BookDetailScreen(story: Story, onBack: () -> Unit) {
 
     val progress = book?.progress ?: 0f
     val actionLabel = if (book?.read == true) "Read again" else if (progress > 0.001f) "Resume · ${(progress * 100).roundToInt()}%" else "Start reading"
+    val header = rememberHeaderScroll()
     Scaffold(
+        modifier = Modifier.nestedScroll(header.connection),
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
+        topBar = { HidingHeader(header) {
             DetailTopBar(story.title, onBack, subtitle = story.site.ifBlank { "Ebook" }) {
                 Box {
                     PillIconButton(onClick = { overflow = true }) { Icon(Icons.Filled.MoreVert, "More") }
@@ -125,7 +130,7 @@ fun BookDetailScreen(story: Story, onBack: () -> Unit) {
                     }
                 }
             }
-        },
+        } },
     ) { padding ->
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
