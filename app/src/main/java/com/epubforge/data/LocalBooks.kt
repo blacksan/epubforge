@@ -96,6 +96,7 @@ class LocalBooks(private val app: App) {
                 placeFile(intoStory.id, tmp, fileName)
                 val updated = intoStory.copy(localFile = fileName, updatedAt = now)
                 db.stories().upsert(updated)
+                extractCover(File(storage.bookDir(updated.id), fileName), updated.id)
                 ensureChapter(updated, now)
                 return@withContext updated
             }
@@ -104,6 +105,7 @@ class LocalBooks(private val app: App) {
                 val revived = existing.copy(inLibrary = true, deleted = false, localFile = fileName, updatedAt = now)
                 placeFile(existing.id, tmp, fileName)
                 db.stories().upsert(revived)
+                extractCover(File(storage.bookDir(revived.id), fileName), revived.id)
                 ensureChapter(revived, now)
                 return@withContext revived
             }
@@ -111,7 +113,7 @@ class LocalBooks(private val app: App) {
             val meta = try { readMeta(tmp, kind) } catch (_: Exception) { BookMeta() }
             val id = UUID.randomUUID().toString()
             placeFile(id, tmp, fileName)
-            meta.cover?.let { bytes -> storage.coverFile(id).apply { parentFile?.mkdirs() }.writeBytes(bytes); ImageSlim.shrinkCover(storage.coverFile(id)) }
+            extractCover(File(storage.bookDir(id), fileName), id)
             val story = Story(
                 id = id, url = url,
                 title = meta.title.ifBlank { titleFromFileName(name) },
@@ -147,6 +149,57 @@ class LocalBooks(private val app: App) {
                 .copy(downloadedAt = now)
         ))
     }
+
+    /**
+     * Takes covers out of the book files for imported books that have none: files that arrived by sync, or were
+     * added before the app could read their format's cover. Covers themselves aren't synced.
+     */
+    suspend fun fillMissingCovers() = withContext(Dispatchers.IO) {
+        for (story in db.stories().library()) {
+            if (!story.isLocalBook || storage.coverFile(story.id).exists()) continue
+            val file = storage.bookFile(story)?.takeIf { it.isFile } ?: continue
+            // Touch the story so the cover shows right away.
+            if (extractCover(file, story.id)) db.stories().get(story.id)?.let { db.stories().upsert(it.copy(lastCheckedAt = System.currentTimeMillis())) }
+        }
+    }
+
+    private fun extractCover(file: File, storyId: String): Boolean {
+        val dest = storage.coverFile(storyId)
+        if (dest.exists()) return false
+        return try {
+            val bytes = when (file.extension.lowercase()) {
+                "epub", "kepub" -> BookCovers.epub(file)
+                "cbz" -> BookCovers.cbz(file)
+                "mobi", "prc", "azw", "azw3" -> BookCovers.mobi(file)
+                "pdf" -> pdfCover(file)
+                "fb2", "fbz" -> readMeta(file, file.extension.lowercase()).cover
+                else -> null
+            } ?: return false
+            dest.apply { parentFile?.mkdirs() }.writeBytes(bytes)
+            ImageSlim.shrinkCover(dest)
+            true
+        } catch (e: Exception) {
+            android.util.Log.w("LocalBooks", "no cover from ${file.name}: ${e.message}")
+            false
+        }
+    }
+
+    /** A PDF's first page, drawn at cover size. */
+    private fun pdfCover(file: File): ByteArray? =
+        android.graphics.pdf.PdfRenderer(android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)).use { pdf ->
+            if (pdf.pageCount == 0) return null
+            pdf.openPage(0).use { page ->
+                val width = 600
+                val height = (width.toLong() * page.height / page.width.coerceAtLeast(1)).toInt().coerceIn(1, 1800)
+                val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(android.graphics.Color.WHITE)
+                page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                val out = java.io.ByteArrayOutputStream()
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                bitmap.recycle()
+                out.toByteArray()
+            }
+        }
 
     /** Updates title, author and cover reported by the reader (for formats parsed only there). */
     suspend fun applyReaderMeta(story: Story, title: String, author: String, cover: ByteArray?) = withContext(Dispatchers.IO) {
@@ -213,31 +266,20 @@ class LocalBooks(private val app: App) {
         "epub" -> epubMeta(f)
         "fb2" -> fb2Meta(f.readBytes())
         "fbz" -> ZipFile(f).use { z -> z.entries().asSequence().firstOrNull { it.name.endsWith(".fb2") }?.let { fb2Meta(z.getInputStream(it).readBytes()) } } ?: BookMeta()
-        else -> BookMeta() // MOBI/AZW3/CBZ/PDF: the reader reports title and cover on first open.
+        else -> BookMeta() // MOBI/AZW3/CBZ/PDF: the reader reports title and author on first open.
     }
 
     private fun epubMeta(f: File): BookMeta = ZipFile(f).use { z ->
         val container = xml(z.getInputStream(z.getEntry("META-INF/container.xml")).readBytes())
         val opfPath = container.documentElement.children("rootfile").firstOrNull()?.getAttribute("full-path") ?: return BookMeta()
         val opf = xml(z.getInputStream(z.getEntry(opfPath) ?: return BookMeta()).readBytes()).documentElement
-        val base = opfPath.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
         fun dc(name: String) = opf.children(name).map { it.textContent.trim() }.filter { it.isNotEmpty() }
-        val items = opf.children("item")
-        val coverId = opf.children("meta").firstOrNull { it.getAttribute("name") == "cover" }?.getAttribute("content")
-        val coverItem = items.firstOrNull { it.getAttribute("properties").split(' ').contains("cover-image") }
-            ?: items.firstOrNull { coverId != null && it.getAttribute("id") == coverId }
-            ?: items.firstOrNull { it.getAttribute("media-type").startsWith("image/") && it.getAttribute("id").contains("cover", true) }
-        val cover = coverItem?.getAttribute("href")?.let { href ->
-            val path = java.net.URI(null, null, base + href, null).normalize().path ?: (base + href)
-            (z.getEntry(path) ?: z.getEntry(java.net.URLDecoder.decode(path, "UTF-8")))?.let { z.getInputStream(it).readBytes() }
-        }
         BookMeta(
             title = dc("title").firstOrNull().orEmpty(),
             author = dc("creator").joinToString(", "),
             description = dc("description").firstOrNull().orEmpty().replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim(),
             language = dc("language").firstOrNull().orEmpty(),
             subjects = dc("subject"),
-            cover = cover,
         )
     }
 

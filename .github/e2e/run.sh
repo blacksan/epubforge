@@ -291,6 +291,12 @@ A shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
 connect_webdav books_b
 sleep 10
 log "other phone: book files on disk: $(A shell "run-as $PKG sh -c 'ls -l files/stories/*/book'" | tr -d '\r' | grep -E 'epub|pdf' | awk '{print $5, $8}' | tr '\n' ';')"
+covers() { A shell "run-as $PKG sh -c 'ls -l files/stories/*/cover'" | tr -d '\r' | awk '{print $5}' | tr '\n' ' '; }
+log "other phone: covers taken from the synced books: $(covers)"
+# Books synced by an earlier version have no cover: the first start after an update adds them.
+A shell am force-stop $PKG; A shell "run-as $PKG sh -c 'rm -f files/stories/*/cover no_backup/files-checked-*'"; log "covers removed: [$(covers 2>/dev/null)]"
+A shell am start -n $PKG/.ui.MainActivity >/dev/null; sleep 8
+log "after an update: covers: $(covers)"
 to_tabs; tap "Library" last; sleep 2; shot library_books_from_sync
 open_book "The Keeper.s Log" epub
 A logcat -d | grep -E "DIAG ready" | tail -2 | cut -c1-300 | while read l; do log "$l"; done
