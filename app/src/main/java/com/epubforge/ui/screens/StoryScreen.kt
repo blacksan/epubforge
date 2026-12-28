@@ -83,6 +83,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
 import com.epubforge.ui.designsystem.component.AppCard
+import com.epubforge.ui.designsystem.component.HidingHeader
+import com.epubforge.ui.designsystem.component.rememberHeaderScroll
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.epubforge.ui.designsystem.component.FloatingPill
 import com.epubforge.ui.designsystem.component.LoadingSpinner
 import com.epubforge.ui.designsystem.component.PillIconButton
@@ -275,10 +278,12 @@ fun StoryScreen(storyId: String, onBack: () -> Unit) {
         }
     }
 
+    val header = rememberHeaderScroll(pinned = selected.isNotEmpty())
     Scaffold(
+        modifier = Modifier.nestedScroll(header.connection),
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
+        topBar = { HidingHeader(header) {
             if (selected.isNotEmpty()) {
                 PillTopBar(
                     navigation = { PillIconButton(onClick = { selected.clear() }) { Icon(Icons.Filled.Close, "Clear selection") } },
@@ -308,7 +313,7 @@ fun StoryScreen(storyId: String, onBack: () -> Unit) {
                     }
                 }
             }
-        },
+        } },
         bottomBar = {
             AnimatedVisibility(
                 selected.isNotEmpty(),

@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
@@ -65,7 +66,8 @@ fun CenteredLoading(modifier: Modifier = Modifier) {
 
 /**
  * Screen frame of the design: the page colour, a floating [topBar] (usually [PillTopBar]) and content padded so it clears
- * the header, the floating bottom bar ([LocalFloatingBarInsets]) and the gesture bar. [content] gets that padding.
+ * the header, the floating bottom bar ([LocalFloatingBarInsets]) and the gesture bar. [content] gets that padding and
+ * should apply it inside its scrolling area: the header slides away on scroll unless [pinHeader] is set.
  */
 @Composable
 fun ScreenScaffold(
@@ -73,14 +75,16 @@ fun ScreenScaffold(
     modifier: Modifier = Modifier,
     floatingActionButton: @Composable () -> Unit = {},
     snackbarHost: SnackbarHostState? = null,
+    pinHeader: Boolean = false,
     content: @Composable (PaddingValues) -> Unit,
 ) {
+    val header = rememberHeaderScroll(pinHeader)
     val bar = LocalFloatingBarInsets.current
     // Scaffold already lifts the FAB and snackbar above the gesture bar; add only the floating bar's own height.
     val aboveBar = (bar.asPaddingValues().calculateBottomPadding() - WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()).coerceAtLeast(0.dp)
     Scaffold(
-        modifier = modifier,
-        topBar = topBar,
+        modifier = modifier.nestedScroll(header.connection),
+        topBar = { HidingHeader(header, topBar) },
         floatingActionButton = { Box(Modifier.padding(bottom = aboveBar)) { floatingActionButton() } },
         snackbarHost = { if (snackbarHost != null) SnackbarHost(snackbarHost, Modifier.padding(bottom = aboveBar)) },
         containerColor = MaterialTheme.colorScheme.background,

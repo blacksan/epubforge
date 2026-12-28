@@ -89,6 +89,7 @@ fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, onImport: ()
     val newChapters = items?.sumOf { it.unread } ?: 0
 
     ScreenScaffold(
+        pinHeader = searching,
         topBar = {
             if (searching) {
                 val focus = remember { FocusRequester() }

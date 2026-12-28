@@ -98,7 +98,7 @@ fun MoveScreen(
     BackHandler(enabled = mode != MODE_CHOOSE) { backToChoice() }
 
     SubScreen("Move to a new phone", onBack = { if (mode == MODE_CHOOSE) onBack() else backToChoice() }) { mod ->
-        Column(mod.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(mod.padding(horizontal = 16.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (mode) {
                 MODE_SEND -> SendPane(send, onDone = ::backToChoice)
                 MODE_RECEIVE -> ReceivePane(receive, onOpenLibrary)

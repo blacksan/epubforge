@@ -50,6 +50,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import com.epubforge.ui.designsystem.component.AppCard
+import com.epubforge.ui.designsystem.component.HidingHeader
+import com.epubforge.ui.designsystem.component.rememberHeaderScroll
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.epubforge.ui.designsystem.component.AppLogo
 import com.epubforge.ui.designsystem.component.IconRow
 import com.epubforge.ui.designsystem.component.PillIconButton
@@ -87,15 +90,23 @@ import com.epubforge.ui.Fmt
 import com.epubforge.ui.app
 import kotlinx.coroutines.launch
 
-/** Detail screen frame: floating pill header with a back button; [content] gets the padding below the header. */
+/**
+ * Detail screen frame: floating pill header with a back button. By default [content]'s modifier scrolls, keeps clear of
+ * the header and hides it on scroll. With [scrolls] false (a page that scrolls by itself, like a WebView) the header stays.
+ */
 @Composable
-internal fun SubScreen(title: String, onBack: () -> Unit, content: @Composable (Modifier) -> Unit) {
+internal fun SubScreen(title: String, onBack: () -> Unit, scrolls: Boolean = true, content: @Composable (Modifier) -> Unit) {
+    val header = rememberHeaderScroll(pinned = !scrolls)
     Scaffold(
+        modifier = Modifier.nestedScroll(header.connection),
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = { DetailTopBar(title, onBack) },
+        topBar = { HidingHeader(header) { DetailTopBar(title, onBack) } },
     ) { padding ->
         // Shrink above the keyboard so a focused field scrolls into view instead of hiding behind it.
-        content(Modifier.padding(padding).consumeWindowInsets(padding).imePadding())
+        content(
+            if (scrolls) Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(padding)
+            else Modifier.padding(padding).consumeWindowInsets(padding).imePadding(),
+        )
     }
 }
 
@@ -123,7 +134,7 @@ fun MoreScreen(onNavigate: (String) -> Unit, onImport: () -> Unit) {
             PillIconButton(onClick = { onNavigate("about") }) { Icon(ForgeIcons.About, "About") }
         }
     }) { padding ->
-        Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 16.dp)) {
             AppCard(Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp).fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     AppLogo(Modifier.size(84.dp))
@@ -215,7 +226,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     fun update(block: (com.epubforge.data.AppSettings) -> com.epubforge.data.AppSettings) = scope.launch { app.settings.update(block) }
 
     SubScreen("Settings", onBack) { mod ->
-        Column(mod.verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
+        Column(mod.padding(bottom = 32.dp)) {
             SectionTitle("Appearance")
             SettingsCard {
                 ListItem(
@@ -341,7 +352,7 @@ fun SettingsScreen(onBack: () -> Unit) {
 fun OptionsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.app
-    SubScreen("WebToEpub options", onBack) { mod ->
+    SubScreen("WebToEpub options", onBack, scrolls = false) { mod ->
         Column(mod.fillMaxSize()) {
             Text(
                 "This is WebToEpub's own page. Open “Advanced Options” to change how books are built " +
@@ -381,7 +392,7 @@ fun AboutScreen(onBack: () -> Unit) {
         try { context.assets.open("w2e/w2e_commit.txt").bufferedReader().readText().trim() } catch (e: Exception) { "" }
     }
     SubScreen("About", onBack) { mod ->
-        Column(mod.verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 32.dp)) { SettingsCard {
+        Column(mod.padding(top = 6.dp, bottom = 32.dp)) { SettingsCard {
             ListItem(headlineContent = { Text("Version") }, supportingContent = { Text(BuildConfig.VERSION_NAME) })
             val updater = context.app.updater
             if (updater.enabled) {
