@@ -140,7 +140,7 @@ fun LibraryScreen(onOpenStory: (String) -> Unit, onAdd: () -> Unit, onImport: ()
     ) { padding ->
         HeaderPullToRefresh(
             topPadding = padding.calculateTopPadding(),
-            isRefreshing = syncState is SyncState.Running || updateState.running,
+            isRefreshing = (syncState as? SyncState.Running)?.background == false || updateState.running,
             onRefresh = {
                 // Like Mihon: pull down to check every story for new chapters (and sync).
                 app.scope.launch {

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.WindowInsets
+import com.epubforge.ui.slideOverOnFinish
+import com.epubforge.ui.slideOverOnOpen
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -158,6 +160,7 @@ class ReaderActivity : ComponentActivity() {
         private const val EXTRA_CHAPTER = "chapter"
         private val SAFE_NAME = Regex("^[A-Za-z0-9._-]+$")
         private const val SAVE_EVERY_MS = 30_000L
+        private const val HOLD_SAVE_MS = 20_000L
         /** With "keep screen on", the screen may still sleep after this long without turning a page. */
         private const val AWAKE_AFTER_LAST_TURN_MS = 5 * 60_000L
 
@@ -199,6 +202,25 @@ class ReaderActivity : ComponentActivity() {
         battery.value = (if (level >= 0) level * 100 / scale else -1) to charging
     }
     private var lastSavedIndex = -1
+
+    // Reading on several phones. The newest position wins, so this phone must not save the page it merely
+    // opened on, or came back to: that would overwrite what you read elsewhere since.
+    /** The next position reported by the page is where it opened, not where you went. */
+    private var opening = true
+    /** Save the opening position too: you picked this chapter yourself. */
+    private var saveOpening = false
+    /** You touched the reader since it came to the screen; position changes before that are only layout. */
+    @Volatile private var touched = false
+    /** You went somewhere since the reader came to the screen. */
+    private var moved = false
+    /** A save waits until we know what other phones did. */
+    private var held = false
+    private var resumedAt = 0L
+    /** Newest reading from another phone that this reader already took into account. */
+    private var elsewhereSeen = 0L
+    /** Another phone is at a different place, and you've already moved on here: ask. */
+    private val otherPlace = MutableStateFlow<OtherPlace?>(null)
+    private data class OtherPlace(val chapterUrl: String, val label: String, val fraction: Float)
     private var lastSavedHref: String? = null
     /** Imported ebook: its single chapter row, and its table of contents from the reader. */
     private var bookChapter: Chapter? = null
@@ -206,6 +228,14 @@ class ReaderActivity : ComponentActivity() {
     private val isBook get() = ::story.isInitialized && story.isLocalBook
 
     private fun js(code: String) = runOnUiThread { webView?.evaluateJavascript(code, null) }
+
+    /** Moves the page because the user asked to. */
+    private fun go(code: String) { touched = true; js(code) }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        touched = true
+    }
 
     inner class Bridge {
         @JavascriptInterface fun settings(): String = effectiveSettings().toJson()
@@ -217,8 +247,8 @@ class ReaderActivity : ComponentActivity() {
                 val storedFraction = stored.substringBefore('|', "").toFloatOrNull()
                 val cfi = stored.substringAfter('|', "")
                 val synced = bookChapter?.progress ?: 0f
-                // Progress synced from another device is newer than this device's saved spot: use it.
-                val useCfi = cfi.isNotEmpty() && storedFraction != null && kotlin.math.abs(storedFraction - synced) < 0.01f
+                // The two are saved together. If they differ, the progress came from another device: use it.
+                val useCfi = cfi.isNotEmpty() && storedFraction != null && kotlin.math.abs(storedFraction - synced) < 0.00001f
                 return JSONObject()
                     .put("mode", "file")
                     .put("id", story.id).put("title", story.title)
@@ -244,7 +274,7 @@ class ReaderActivity : ComponentActivity() {
                 .toString()
         }
 
-        @JavascriptInterface fun ready() { opened = true; loading.value = false }
+        @JavascriptInterface fun ready() { opened = true; loading.value = false; runOnUiThread { checkElsewhere() } }
 
         @JavascriptInterface fun toc(raw: String) {
             val a = try { JSONArray(raw) } catch (e: Exception) { return }
@@ -275,8 +305,8 @@ class ReaderActivity : ComponentActivity() {
             runOnUiThread {
                 when {
                     controls.value -> controls.value = false
-                    zone == "left" -> js("reader.prev()")
-                    zone == "right" -> js("reader.next()")
+                    zone == "left" -> go("reader.prev()")
+                    zone == "right" -> go("reader.next()")
                     else -> controls.value = true
                 }
             }
@@ -291,13 +321,74 @@ class ReaderActivity : ComponentActivity() {
                 bookFraction = o.optDouble("bookFraction", 0.0).toFloat(),
                 cfi = o.optString("cfi"), tocLabel = o.optString("tocLabel"), tocHref = o.optString("tocHref"),
             )
-            loading.value = false
-            position.value = p
-            save(p)
+            runOnUiThread { onPosition(p) }
         }
     }
 
-    private fun save(p: Position, force: Boolean = false) {
+    private fun onPosition(p: Position) {
+        loading.value = false
+        position.value = p
+        if (opening) {
+            opening = false
+            if (!saveOpening) { touched = false; return }
+        } else if (!touched) return
+        moved = true
+        save(p)
+    }
+
+    /** After a sync: go to where another phone left off, or ask if you've already moved on here. */
+    private fun checkElsewhere() {
+        if (!opened || !::story.isInitialized || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        val at = app.sync.readElsewhere.value[story.id] ?: 0L
+        if (at <= elsewhereSeen) {
+            if (held && !app.sync.checkingOnOpen.value) save(position.value, force = true)
+            return
+        }
+        elsewhereSeen = at
+        lifecycleScope.launch {
+            val h = app.db.history().get(story.id)
+            val c = h?.let { app.db.chapters().get(story.id, it.chapterUrl) }
+            val p = position.value
+            val there = if (h == null || c == null) null else OtherPlace(c.url, h.chapterTitle, c.progress)
+            val far = when {
+                there == null -> false
+                isBook -> kotlin.math.abs(there.fraction - p.bookFraction) > 0.003f
+                else -> sections.getOrNull(p.index)?.url != there.chapterUrl ||
+                    kotlin.math.abs(there.fraction - p.fraction) > 1f / p.pages.coerceAtLeast(1)
+            }
+            when {
+                there == null || !far -> if (held) save(position.value, force = true)
+                moved -> otherPlace.value = there
+                else -> goElsewhere(there)
+            }
+        }
+    }
+
+    private suspend fun goElsewhere(there: OtherPlace) {
+        otherPlace.value = null
+        held = false
+        val message = if (isBook) {
+            js("reader.goToFraction(${there.fraction})")
+            "Moved to where you left off on another phone"
+        } else {
+            val index = sections.indexOfFirst { it.url == there.chapterUrl }
+            val fraction = there.fraction.coerceIn(0f, 1f)
+            val here = index >= 0 || app.db.chapters().get(story.id, there.chapterUrl)?.downloaded == true
+            if (index >= 0) js("reader.goToChapter($index, $fraction)")
+            else if (here) reload(0, there.chapterUrl, fraction)
+            if (here) "Moved to where you left off on another phone"
+            else "On another phone you're at “${there.label}”, which isn't downloaded here"
+        }
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private fun save(p: Position, force: Boolean = false, leaving: Boolean = false) {
+        // Just opened and still asking what other phones did: wait for the answer, but not for long.
+        if (!force && app.sync.checkingOnOpen.value && android.os.SystemClock.elapsedRealtime() - resumedAt < HOLD_SAVE_MS) {
+            held = true
+            return
+        }
+        held = false
         if (isBook) {
             val chapter = bookChapter ?: return
             val now = System.currentTimeMillis()
@@ -311,6 +402,7 @@ class ReaderActivity : ComponentActivity() {
             app.scope.launch {
                 app.repo.recordReading(story.id, chapter, p.bookFraction, finished, label = p.tocLabel)
                 if (p.cfi.isNotEmpty()) app.db.stories().setReaderPosition(story.id, "${p.bookFraction}|${p.cfi}")
+                if (leaving) app.sync.requestSyncAfterReading()
             }
             return
         }
@@ -320,18 +412,25 @@ class ReaderActivity : ComponentActivity() {
         if (!force && !p.atEnd && p.index == lastSavedIndex && now - lastSavedAt < SAVE_EVERY_MS) return
         lastSavedIndex = p.index
         lastSavedAt = now
-        lifecycleScope.launch {
+        app.scope.launch {
             app.repo.recordReading(story.id, chapter, if (p.atEnd) 1f else p.fraction, finished = p.atEnd)
+            if (leaving) app.sync.requestSyncAfterReading()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        slideOverOnOpen()
         prefs = ReaderPrefs(this)
         settings.value = prefs.load()
         val storyId = intent.getStringExtra(EXTRA_STORY) ?: return finish()
-        val chapterUrl = intent.getStringExtra(EXTRA_CHAPTER)
+        // Reopened by the system: go back to the last page read, not to the chapter first opened.
+        val chapterUrl = if (savedInstanceState == null) intent.getStringExtra(EXTRA_CHAPTER) else null
+        elsewhereSeen = app.sync.readElsewhere.value[storyId] ?: 0L
+        lifecycleScope.launch {
+            kotlinx.coroutines.flow.combine(app.sync.readElsewhere, app.sync.checkingOnOpen) { _, _ -> }.collect { checkElsewhere() }
+        }
         lifecycleScope.launch {
             val s = app.db.stories().get(storyId) ?: return@launch finish()
             story = s
@@ -355,8 +454,10 @@ class ReaderActivity : ComponentActivity() {
                 finish()
                 return@launch
             }
+            val lastRead = app.db.history().get(storyId)?.chapterUrl
+            saveOpening = chapterUrl != null && chapterUrl != lastRead
             val target = chapterUrl?.let { u -> sections.indexOfFirst { it.url == u } }?.takeIf { it >= 0 }
-                ?: app.db.history().get(storyId)?.chapterUrl?.let { u -> sections.indexOfFirst { it.url == u } }?.takeIf { it >= 0 }
+                ?: lastRead?.let { u -> sections.indexOfFirst { it.url == u } }?.takeIf { it >= 0 }
                 ?: sections.indexOfFirst { !it.read }.takeIf { it >= 0 }
                 ?: 0
             startIndex = target
@@ -491,21 +592,27 @@ class ReaderActivity : ComponentActivity() {
         webView = this
     }
 
-    private fun reload(atIndex: Int) {
+    private fun reload(atIndex: Int, atUrl: String? = null, atFraction: Float = 0f) {
+        opening = true
         if (isBook) {
             opened = false
             loading.value = true
             error.value = null
-            webView?.loadUrl("https://$ASSET_HOST/assets/reader/reader.html")
+            lifecycleScope.launch {
+                app.db.stories().get(story.id)?.let { story = it }
+                app.db.chapters().get(story.id, com.epubforge.data.LocalBooks.BOOK_CHAPTER)?.let { bookChapter = it }
+                webView?.loadUrl("https://$ASSET_HOST/assets/reader/reader.html")
+            }
             return
         }
+        saveOpening = atUrl == null
         val chapters = sections
         lifecycleScope.launch {
             val fresh = app.db.chapters().list(story.id).filter { it.downloaded && app.storage.chapterFile(story.id, it.url).exists() }
-            val target = chapters.getOrNull(atIndex)?.url
+            val target = atUrl ?: chapters.getOrNull(atIndex)?.url
             sections = fresh
             startIndex = target?.let { u -> fresh.indexOfFirst { it.url == u } }?.takeIf { it >= 0 } ?: atIndex.coerceAtMost(fresh.lastIndex)
-            startFraction = 0f
+            startFraction = atFraction
             opened = false
             loading.value = true
             error.value = null
@@ -592,6 +699,16 @@ class ReaderActivity : ComponentActivity() {
                         }
                     }
 
+                    val other by otherPlace.collectAsState()
+                    other?.let { there ->
+                        ReadElsewhere(
+                            there.label, if (isBook) there.fraction else null,
+                            onStay = { otherPlace.value = null; save(position.value, force = true) },
+                            onGo = { touched = true; lifecycleScope.launch { goElsewhere(there) } },
+                            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
+                        )
+                    }
+
                     // End of the downloaded chapters: offer the next ones.
                     val last = sections.lastOrNull()
                     if (!isBook && !isLoading && pos.atEnd && pos.index == sections.lastIndex && last != null) {
@@ -663,7 +780,7 @@ class ReaderActivity : ComponentActivity() {
                                 var sliderValue by remember { mutableFloatStateOf(0f) }
                                 if (!dragging) sliderValue = if (isBook) pos.bookFraction else pos.fraction
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = { js("reader.prevChapter()") }, enabled = isBook || pos.index > 0) {
+                                    IconButton(onClick = { go("reader.prevChapter()") }, enabled = isBook || pos.index > 0) {
                                         Icon(Icons.Filled.SkipPrevious, "Previous chapter")
                                     }
                                     Slider(
@@ -671,11 +788,11 @@ class ReaderActivity : ComponentActivity() {
                                         onValueChange = { dragging = true; sliderValue = it },
                                         onValueChangeFinished = {
                                             dragging = false
-                                            js(if (isBook) "reader.goToFraction($sliderValue)" else "reader.goToChapter(${pos.index.coerceAtLeast(0)}, $sliderValue)")
+                                            go(if (isBook) "reader.goToFraction($sliderValue)" else "reader.goToChapter(${pos.index.coerceAtLeast(0)}, $sliderValue)")
                                         },
                                         modifier = Modifier.weight(1f),
                                     )
-                                    IconButton(onClick = { js("reader.nextChapter()") }, enabled = isBook || pos.index < sections.lastIndex) {
+                                    IconButton(onClick = { go("reader.nextChapter()") }, enabled = isBook || pos.index < sections.lastIndex) {
                                         Icon(Icons.Filled.SkipNext, "Next chapter")
                                     }
                                 }
@@ -722,7 +839,7 @@ class ReaderActivity : ComponentActivity() {
                                     modifier = Modifier.padding(start = (16 * e.depth).dp).clickable {
                                         sheet = null
                                         controls.value = false
-                                        js("reader.goToHref(" + JSONObject.quote(e.href) + ")")
+                                        go("reader.goToHref(" + JSONObject.quote(e.href) + ")")
                                     },
                                 )
                             }
@@ -764,7 +881,7 @@ class ReaderActivity : ComponentActivity() {
                                         if (idx >= 0) {
                                             sheet = null
                                             controls.value = false
-                                            js("reader.goToChapter($idx, 0)")
+                                            go("reader.goToChapter($idx, 0)")
                                         } else if (c.downloaded) {
                                             sheet = null
                                             reload(sections.indexOfFirst { it.position > c.position }.let { if (it < 0) sections.size else it })
@@ -797,11 +914,16 @@ class ReaderActivity : ComponentActivity() {
             (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || event.keyCode == KeyEvent.KEYCODE_VOLUME_UP)
         ) {
             if (event.action == KeyEvent.ACTION_DOWN) {
-                js(if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) "reader.next()" else "reader.prev()")
+                go(if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) "reader.next()" else "reader.prev()")
             }
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun finish() {
+        super.finish()
+        slideOverOnFinish()
     }
 
     override fun onStart() {
@@ -817,6 +939,10 @@ class ReaderActivity : ComponentActivity() {
         super.onResume()
         webView?.onResume()
         stayAwake()
+        resumedAt = android.os.SystemClock.elapsedRealtime()
+        touched = false
+        // The lifecycle only counts as resumed once this returns.
+        window.decorView.post { checkElsewhere() }
     }
 
     override fun onStop() {
@@ -838,16 +964,31 @@ class ReaderActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        if (!opened) return
-        if (isBook) {
-            save(position.value, force = true)
-        } else if (::story.isInitialized) {
-            val p = position.value
-            sections.getOrNull(p.index)?.let { c ->
-                app.scope.launch { app.repo.recordReading(story.id, c, if (p.atEnd) 1f else p.fraction, finished = p.atEnd) }
+        otherPlace.value = null
+        if (!opened || !::story.isInitialized || !moved) return
+        moved = false
+        save(position.value, force = true, leaving = true)
+    }
+}
+
+/** Shown when another phone is at a different place and you've already turned pages here. */
+@Composable
+private fun ReadElsewhere(label: String, fraction: Float?, onStay: () -> Unit, onGo: () -> Unit, modifier: Modifier) {
+    Card(modifier.padding(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        Column(Modifier.padding(20.dp)) {
+            Text("You left off elsewhere on another phone", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                listOfNotNull(label.ifBlank { null }, fraction?.let { "${(it * 100).roundToInt()}%" }).joinToString(" • "),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onStay) { Text("Stay here") }
+                Spacer(Modifier.width(8.dp))
+                androidx.compose.material3.Button(onClick = onGo) { Text("Go there") }
             }
         }
-        app.sync.requestSync()
     }
 }
 

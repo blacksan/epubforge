@@ -66,3 +66,34 @@ wait_for() { # regex, seconds
   return 1
 }
 
+
+open_backup_screen() {
+  A shell am start -n $PKG/.ui.MainActivity >/dev/null; sleep 3
+  to_tabs
+  tap "More" last; sleep 1
+  tap "Backup and sync"; sleep 2
+}
+type_into() { # label regex, text; closes the keyboard afterwards so the next field is on screen
+  tap "$1" && { A shell input text "$2"; sleep 0.5; A shell input keyevent KEYCODE_BACK; sleep 1; }
+}
+connect_webdav() {
+  open_backup_screen
+  tap "WebDAV"; sleep 1
+  type_into "Server address" "http://10.0.2.2:8090/"
+  type_into "Username" "tester"
+  type_into "Password or app password" "secret"
+  shot "webdav_form_$1"
+  tap "Connect"
+  wait_for "Sync now" 60 && sleep 4
+  A logcat -d -s EpubForgeSync:* | tail -8 | while read -r l; do log "sync log: ${l:0:220}"; done
+  shot "webdav_connected_$1"
+}
+to_tabs() { # back out of sub-screens to the main tabs
+  for i in 1 2 3; do find_node "Library" >/dev/null && find_node "More" >/dev/null && return 0; A shell input keyevent KEYCODE_BACK; sleep 1; done
+  A shell am start -n $PKG/.ui.MainActivity >/dev/null; sleep 2
+}
+library_story() { # open the first story from the library
+  to_tabs
+  tap "Library" last; sleep 2
+  A shell input tap $((W * 17 / 100)) $((H * 30 / 100)); sleep 4
+}

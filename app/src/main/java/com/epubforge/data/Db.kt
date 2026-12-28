@@ -186,8 +186,11 @@ interface ChapterDao {
     @Query("UPDATE chapters SET downloadedAt = :at WHERE storyId = :storyId AND url = :url")
     suspend fun setDownloaded(storyId: String, url: String, at: Long)
 
-    /** Records that the user wants these chapters offline (and bumps updatedAt so the intent syncs). */
-    @Query("UPDATE chapters SET wantOffline = 1, updatedAt = :at WHERE storyId = :storyId AND url IN (:urls)")
+    /**
+     * Records that the user wants these chapters offline (and bumps updatedAt so the intent syncs). Chapters
+     * already wanted aren't touched: bumping them would beat newer reading on another phone.
+     */
+    @Query("UPDATE chapters SET wantOffline = 1, updatedAt = :at WHERE storyId = :storyId AND url IN (:urls) AND wantOffline = 0")
     suspend fun markWanted(storyId: String, urls: List<String>, at: Long)
 
     /** The user deleted these downloads: they no longer want them offline anywhere. */

@@ -52,6 +52,41 @@ class OfflineMergeTest {
         assertTrue(SyncJson.decodeFromString(SyncedChapter.serializer(), withFlag).offline)
     }
 
+    // ---------- reading on several phones
+
+    @Test fun savingAChapterOfflineDoesNotUndoReadingElsewhere() {
+        // Read here at 5; another phone that never opened it saved it offline at 9.
+        val here = local(5, false, read = true).copy(progress = 1f, lastReadAt = 5)
+        val merged = mergeChapter(here, remote(9, true))!!
+        assertTrue(merged.read)
+        assertEquals(1f, merged.progress)
+        assertTrue(merged.wantOffline)
+        assertTrue(merged.updatedAt > 9)
+        // The other way round: this phone saved it later, the reading comes from elsewhere.
+        val there = remote(5, false, read = true).copy(progress = 1f, lastReadAt = 5)
+        val taken = mergeChapter(local(9, true, downloadedAt = 9), there)!!
+        assertTrue(taken.read)
+        assertTrue(taken.wantOffline)
+        assertTrue(taken.updatedAt > 9)
+    }
+
+    @Test fun markingUnreadStillWins() {
+        assertFalse(mergeChapter(local(5, false, read = true), remote(9, false))!!.read)
+        val opened = local(5, false, read = true).copy(lastReadAt = 5)
+        assertFalse(mergeChapter(opened, remote(9, false).copy(lastReadAt = 5))!!.read)
+        // Marked read here later than the other phone read half of it.
+        assertNull(mergeChapter(local(9, false, read = true), remote(5, false).copy(lastReadAt = 5, progress = 0.5f)))
+    }
+
+    @Test fun anUnchangedLibraryIsNotSentAgain() {
+        val s = Story(id = "s", url = "u", title = "t", addedAt = 0, updatedAt = 1)
+        val a = SyncManifest(updatedAt = 1, stories = listOf(s, s.copy(id = "s2", url = "u2")), chapters = listOf(remote(1, false)))
+        val b = a.copy(updatedAt = 9, stories = a.stories.reversed().map { it.copy(lastCheckedAt = 7, readerPosition = "0.5|x") })
+        assertTrue(sameLibrary(a, b))
+        assertFalse(sameLibrary(a, b.copy(chapters = listOf(remote(1, false).copy(progress = 0.2f)))))
+        assertFalse(sameLibrary(a, b.copy(chapters = emptyList())))
+    }
+
     // ---------- ebook file planning
 
     private fun book(sha: String, local: Long?, deleted: Boolean = false, ext: String = "epub") = BookEntry(sha, "Book $sha", deleted, ext, local)

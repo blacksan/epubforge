@@ -1,5 +1,6 @@
 package com.epubforge.sync
 
+import androidx.room.withTransaction
 import com.epubforge.App
 import com.epubforge.data.Chapter
 import com.epubforge.data.HistoryEntry
@@ -48,13 +49,38 @@ val SyncJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
  * Deleting the download on this phone is what clears the flag.
  */
 fun mergeChapter(lc: Chapter, rc: SyncedChapter): Chapter? {
+    // Saving a chapter offline also counts as a change. If one side has read the chapter and the other never
+    // opened it, the reading is kept whichever change is newer; the bumped time carries it to every phone.
+    val rcRead = rc.lastReadAt > 0
+    val lcRead = lc.lastReadAt > 0
+    if (rcRead && !lcRead && !lc.read && rc.updatedAt <= lc.updatedAt) return lc.copy(
+        read = rc.read, progress = rc.progress, lastReadAt = rc.lastReadAt, updatedAt = lc.updatedAt + 1,
+    )
     if (rc.updatedAt <= lc.updatedAt) return null
+    if (lcRead && !rcRead && !rc.read) return lc.copy(
+        bookmark = rc.bookmark, updatedAt = rc.updatedAt + 1, wantOffline = rc.offline || lc.downloaded,
+    )
     return lc.copy(
         read = rc.read, progress = rc.progress, lastReadAt = maxOf(lc.lastReadAt, rc.lastReadAt),
         bookmark = rc.bookmark, updatedAt = rc.updatedAt,
         wantOffline = rc.offline || lc.downloaded,
     )
 }
+
+/**
+ * True when [a] and [b] would leave other phones with the same library. Ignores what belongs to one phone
+ * (last check, exact page of an ebook) and the order of the lists.
+ */
+fun sameLibrary(a: SyncManifest, b: SyncManifest): Boolean {
+    fun SyncManifest.plain() = Triple(
+        stories.map { it.copy(lastCheckedAt = 0, readerPosition = "") }.toSet(), chapters.toSet(), history.toSet(),
+    )
+    return a.version == b.version && a.stories.size == b.stories.size && a.chapters.size == b.chapters.size &&
+        a.history.size == b.history.size && a.plain() == b.plain()
+}
+
+/** What a merge did: [arrived] stories (for covers), stories [readElsewhere] (id to time), and the [remote] library with local ids. */
+class MergeResult(val arrived: List<Story>, val readElsewhere: Map<String, Long>, val remote: SyncManifest)
 
 /** Merges a manifest into the local database. Newest change wins for each story and chapter. */
 class LibraryMerge(private val app: App) {
@@ -86,8 +112,8 @@ class LibraryMerge(private val app: App) {
         history = history.map { it.copy(storyId = map[it.storyId] ?: it.storyId) },
     )
 
-    /** Applies [incoming] locally. Returns stories that arrived or changed (for fetching covers). */
-    suspend fun apply(incoming: SyncManifest): List<Story> {
+    /** Applies [incoming] locally, all at once: a page turned meanwhile is saved before or after it, never lost in between. */
+    suspend fun apply(incoming: SyncManifest): MergeResult = app.db.withTransaction {
         val db = app.db
         val remote = incoming.remapped(idMap(incoming))
         val localStories = db.stories().all().associateBy { it.id }
@@ -95,7 +121,7 @@ class LibraryMerge(private val app: App) {
         for (r in remote.stories) {
             val l = localStories[r.id]
             if (l != null && r.updatedAt <= l.updatedAt) continue
-            db.stories().upsert(r.copy(lastCheckedAt = l?.lastCheckedAt ?: 0))
+            db.stories().upsert(r.copy(lastCheckedAt = l?.lastCheckedAt ?: 0, readerPosition = l?.readerPosition ?: r.readerPosition))
             if (r.deleted) {
                 app.storage.deleteStoryFiles(r.id)
                 db.chapters().clearAllDownloaded(r.id)
@@ -124,11 +150,15 @@ class LibraryMerge(private val app: App) {
         if (toWrite.isNotEmpty()) db.chapters().upsertAll(toWrite)
 
         val localHistory = db.history().all().associateBy { it.storyId }
+        val readElsewhere = mutableMapOf<String, Long>()
         for (h in remote.history) {
             val l = localHistory[h.storyId]
-            if ((l == null || h.readAt > l.readAt) && known[h.storyId]?.deleted == false) db.history().upsert(h)
+            if ((l == null || h.readAt > l.readAt) && known[h.storyId]?.deleted == false) {
+                db.history().upsert(h)
+                readElsewhere[h.storyId] = h.readAt
+            }
         }
-        return changed
+        MergeResult(changed, readElsewhere, remote)
     }
 
     /** Fetch covers for stories that arrived from elsewhere (best effort). */

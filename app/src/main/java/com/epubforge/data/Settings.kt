@@ -8,12 +8,14 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
 
 private val Context.dataStore by preferencesDataStore("settings")
 
@@ -171,13 +173,26 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         checkUpdates = this[K.checkUpdates] ?: true,
     )
 
-    val flow: StateFlow<AppSettings> = context.dataStore.data
-        .map { it.toSettings() }
-        .stateIn(scope, SharingStarted.Eagerly, AppSettings())
+    private val _flow = MutableStateFlow(AppSettings())
+    private val loaded = CompletableDeferred<Unit>()
+    val flow: StateFlow<AppSettings> = _flow.asStateFlow()
+
+    init {
+        scope.launch {
+            context.dataStore.data.collect {
+                _flow.value = it.toSettings()
+                loaded.complete(Unit)
+            }
+        }
+    }
 
     val current: AppSettings get() = flow.value
 
-    suspend fun awaitLoaded(): AppSettings = context.dataStore.data.first().toSettings()
+    /** Waits until [current] holds the stored settings instead of the defaults, and returns the latest ones. */
+    suspend fun awaitLoaded(): AppSettings {
+        loaded.await()
+        return context.dataStore.data.first().toSettings()
+    }
 
     suspend fun update(block: (AppSettings) -> AppSettings) {
         context.dataStore.edit { p ->

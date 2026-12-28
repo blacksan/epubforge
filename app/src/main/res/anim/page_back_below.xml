@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same movement as PageMotion.kt. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="400"
+    android:interpolator="@anim/page_easing"
+    android:shareInterpolator="true">
+    <translate android:fromXDelta="-26%" android:toXDelta="0" />
+    <alpha android:fromAlpha="0.55" android:toAlpha="1.0" />
+</set>
