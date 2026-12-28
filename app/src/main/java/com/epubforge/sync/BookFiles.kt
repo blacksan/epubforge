@@ -136,7 +136,10 @@ class BookFileSync(private val app: App, private val backend: SyncBackend, priva
             }
         }
         // The book's chapter row shows "downloaded" once its file is here, which hides "Choose file".
-        if (downloaded > 0) app.repo.reconcileDownloads()
+        if (downloaded > 0) {
+            app.repo.reconcileDownloads()
+            app.books.fillMissingCovers()
+        }
 
         for (name in plan.deletes) {
             progress("Removing $name from storage")

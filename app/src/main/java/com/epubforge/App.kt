@@ -110,6 +110,7 @@ class App : Application() {
                 // Covers aren't in Android's cloud backup; fetch them for stories that arrived that way.
                 val missing = db.stories().library().filter { !storage.storyDir(it.id).exists() }
                 if (missing.isNotEmpty()) launch { com.epubforge.sync.LibraryMerge(this@App).fetchMissingCovers(missing) }
+                launch { books.fillMissingCovers() }
             } catch (_: Exception) { }
             sync.schedulePeriodic()
             updates.schedule()
