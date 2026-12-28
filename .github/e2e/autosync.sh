@@ -58,6 +58,7 @@ near "$S" "$(python3 -c "print(${P:-0}/100)")" 0.02 && ! near "$S" 0.8 0.0001 &&
 
 # 4. A slow server, and a page is turned before it answers: the reader asks.
 sleep 11; other_phone 0.3; pkill -STOP -f wsgidav; recents; sleep 3; next; pkill -CONT -f wsgidav
+A logcat -d -s EpubForgeSync:* | tail -6 | while read -r l; do log "before asking: ${l:0:160}"; done
 wait_for "Go there" 20 && pass "asks when both phones moved" || fail "asks when both phones moved"; shot asks
 tap "Go there"; sleep 4; P=$(percent); near "$P" 30 8 && pass "Go there" || fail "Go there (${P:-?}%)"
 

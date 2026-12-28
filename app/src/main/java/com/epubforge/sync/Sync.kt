@@ -127,7 +127,7 @@ class SyncManager(private val app: App) {
     /** Queue a background sync soon (after reading, adding or removing stories); the delay batches bursts of changes. */
     fun requestSync(delaySeconds: Long = 20) {
         changed = true
-        if (automatic) app.scope.launch { enqueue(delaySeconds) }
+        if (automatic) app.scope.launch { enqueue(delaySeconds, onlyIfChanged = true) }
     }
 
     /** The reader was left: send the new position right away if the app is closing, otherwise in a moment. */
@@ -148,6 +148,7 @@ class SyncManager(private val app: App) {
         // Back within seconds (a file picker, a rotation, a glance at another app): nothing to fetch yet.
         if (!changed && System.currentTimeMillis() - s.lastSync in 0 until REOPEN_GAP_MS) return
         if (!networkAllowed()) return enqueue(0)
+        android.util.Log.i(TAG, "app opened: checking other phones")
         _checkingOnOpen.value = true
         try {
             syncNow(background = true).onFailure { if (it !is SyncAuthError) enqueue(20) }
@@ -365,7 +366,7 @@ class SyncManager(private val app: App) {
 private const val TAG = "EpubForgeSync"
 private const val WORK_NOW = "sync-now"
 private const val WORK_WIFI = "sync-on-wifi"
-private const val REOPEN_GAP_MS = 10_000L
+private const val REOPEN_GAP_MS = 3_000L
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     companion object { const val ONLY_IF_CHANGED = "onlyIfChanged" }

@@ -9,7 +9,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -69,13 +72,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NamedNavArgument
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -274,7 +281,12 @@ private fun AppRoot(
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 NavHost(
                     nav, startDestination = "library",
-                    enterTransition = { fadeIn(tween(FADE_MS)) }, exitTransition = { fadeOut(tween(FADE_MS)) },
+                    // Black behind the pages: the page below fades a little into it, which reads as a shade.
+                    modifier = Modifier.background(Color.Black),
+                    enterTransition = { if (isTab(targetState)) fadeIn(tween(FADE_MS)) else PageMotion.openTop },
+                    exitTransition = { if (isTab(targetState)) ExitTransition.KeepUntilTransitionsFinished else PageMotion.openBelow },
+                    popEnterTransition = { if (isTab(initialState)) EnterTransition.None else PageMotion.backBelow },
+                    popExitTransition = { if (isTab(initialState)) fadeOut(tween(FADE_MS)) else PageMotion.backTop },
                 ) {
                     val openStory: (String) -> Unit = { nav.navigate("story/$it") }
                     composable("library") {
@@ -284,12 +296,12 @@ private fun AppRoot(
                     composable("history") { HistoryScreen(onOpenStory = openStory) }
                     composable("downloads") { DownloadsScreen(onOpenStory = openStory) }
                     composable("more") { MoreScreen(onNavigate = { nav.navigate(it) }, onImport = { pickBooks.launch(com.epubforge.data.BookFormats.mimeTypes) }) }
-                    composable("story/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                    page("story/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                         StoryScreen(storyId = entry.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() })
                     }
-                    composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
-                    composable("sync") { SyncScreen(onBack = { nav.popBackStack() }, onMove = { nav.navigate("move") }) }
-                    composable("move?mode={mode}", arguments = listOf(navArgument("mode") { type = NavType.StringType; defaultValue = "" })) { entry ->
+                    page("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
+                    page("sync") { SyncScreen(onBack = { nav.popBackStack() }, onMove = { nav.navigate("move") }) }
+                    page("move?mode={mode}", arguments = listOf(navArgument("mode") { type = NavType.StringType; defaultValue = "" })) { entry ->
                         MoveScreen(
                             startReceive = entry.arguments?.getString("mode") == "receive",
                             payload = movePayload, onPayloadConsumed = consumeMovePayload,
@@ -297,8 +309,8 @@ private fun AppRoot(
                             onOpenLibrary = { nav.navigateTab("library") },
                         )
                     }
-                    composable("options") { OptionsScreen(onBack = { nav.popBackStack() }) }
-                    composable("about") { AboutScreen(onBack = { nav.popBackStack() }) }
+                    page("options") { OptionsScreen(onBack = { nav.popBackStack() }) }
+                    page("about") { AboutScreen(onBack = { nav.popBackStack() }) }
                 }
                 BottomBarHost(floating, Modifier.align(Alignment.BottomCenter)) {
                     FloatingNavBar(selected = current, onSelect = { nav.navigateTab(it.route) }, badges = badges)
@@ -335,6 +347,15 @@ private fun AppRoot(
             },
         )
     }
+}
+
+private fun isTab(entry: NavBackStackEntry) = Tab.entries.any { it.route == entry.destination.route }
+
+/** A page opened over a tab or another page; its left edge casts a shadow on the page below while it slides. */
+private fun NavGraphBuilder.page(
+    route: String, arguments: List<NamedNavArgument> = emptyList(), content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit,
+) = composable(route, arguments) { entry ->
+    Box(Modifier.fillMaxSize().pageEdgeShadow()) { content(entry) }
 }
 
 /** Slides the floating bottom bar in and out (outside any Row or Column scope, so the plain AnimatedVisibility is used). */

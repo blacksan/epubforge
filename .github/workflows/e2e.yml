@@ -12,7 +12,7 @@ on:
         required: false
         default: ""
       script:
-        description: Which test to run (run.sh = everything, back.sh = back gesture with menus, header.sh = header hides on scroll, autosync.sh = sync on open and leave)
+        description: Which test to run (run.sh = everything, back.sh = back gesture with menus, header.sh = header hides on scroll, autosync.sh = sync on open and leave, slide.sh = page animation)
         required: false
         default: run.sh
       api:

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.WindowInsets
+import com.epubforge.ui.slideOverOnFinish
+import com.epubforge.ui.slideOverOnOpen
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -419,6 +421,7 @@ class ReaderActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        slideOverOnOpen()
         prefs = ReaderPrefs(this)
         settings.value = prefs.load()
         val storyId = intent.getStringExtra(EXTRA_STORY) ?: return finish()
@@ -916,6 +919,11 @@ class ReaderActivity : ComponentActivity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun finish() {
+        super.finish()
+        slideOverOnFinish()
     }
 
     override fun onStart() {
