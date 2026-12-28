@@ -3,27 +3,35 @@ package com.epubforge.sync
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.epubforge.App
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 object SyncProvider {
     const val OFF = 0
@@ -34,7 +42,8 @@ object SyncProvider {
 
 sealed interface SyncState {
     data object Idle : SyncState
-    data class Running(val message: String) : SyncState
+    /** [background]: nobody asked for this sync, so only the sync screen shows it. */
+    data class Running(val message: String, val background: Boolean = false) : SyncState
     data class Error(val message: String) : SyncState
 }
 
@@ -49,6 +58,21 @@ class SyncManager(private val app: App) {
         .connectTimeout(30, TimeUnit.SECONDS).readTimeout(2, TimeUnit.MINUTES).writeTimeout(2, TimeUnit.MINUTES)
         .build()
     private val merge = LibraryMerge(app)
+
+    /** Something may have changed here since the last sync. True at first: the last run of the app may have left unsent changes. */
+    @Volatile private var changed = true
+    /** Syncs the user started and is waiting for. */
+    private val asked = AtomicInteger()
+
+    private val _checkingOnOpen = MutableStateFlow(false)
+    /** The app was just opened and hasn't heard yet what other phones did. The reader holds back its own position until then. */
+    val checkingOnOpen: StateFlow<Boolean> = _checkingOnOpen.asStateFlow()
+
+    private val _readElsewhere = MutableStateFlow<Map<String, Long>>(emptyMap())
+    /** Stories whose reading position just arrived from another phone, with the time it was read there. */
+    val readElsewhere: StateFlow<Map<String, Long>> = _readElsewhere.asStateFlow()
+
+    private fun running(message: String) { _state.value = SyncState.Running(message, background = asked.get() == 0) }
 
     val enabled: Boolean get() = app.settings.current.syncProvider != SyncProvider.OFF
 
@@ -98,15 +122,68 @@ class SyncManager(private val app: App) {
         .setRequiredNetworkType(if (app.settings.current.syncWifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
         .build()
 
-    /** Queue a background sync soon (after reading, adding or removing stories). */
-    fun requestSync() {
+    private val automatic: Boolean get() = enabled && app.settings.current.autoSync
+
+    /** Queue a background sync soon (after reading, adding or removing stories); the delay batches bursts of changes. */
+    fun requestSync(delaySeconds: Long = 20) {
+        changed = true
+        if (automatic) app.scope.launch { enqueue(delaySeconds) }
+    }
+
+    /** The reader was left: send the new position right away if the app is closing, otherwise in a moment. */
+    fun requestSyncAfterReading() = requestSync(if (app.isForeground) 5 else 0)
+
+    /**
+     * The app went to the background: send what changed now, while the phone still has it in hand. If a sync is
+     * running, the queued work waits for it, which also keeps Android from freezing the app halfway.
+     */
+    fun syncOnLeave() {
+        if (automatic && (changed || mutex.isLocked)) app.scope.launch { enqueue(0, onlyIfChanged = true) }
+    }
+
+    /** The app came to the screen: fetch what other phones did, quietly. */
+    suspend fun syncOnOpen() {
         val s = app.settings.current
-        if (!enabled || !s.autoSync) return
+        if (!automatic) return
+        // Back within seconds (a file picker, a rotation, a glance at another app): nothing to fetch yet.
+        if (!changed && System.currentTimeMillis() - s.lastSync in 0 until REOPEN_GAP_MS) return
+        if (!networkAllowed()) return enqueue(0)
+        _checkingOnOpen.value = true
+        try {
+            syncNow(background = true).onFailure { if (it !is SyncAuthError) enqueue(20) }
+        } finally {
+            _checkingOnOpen.value = false
+        }
+    }
+
+    private val enqueueLock = Mutex()
+
+    private suspend fun enqueue(delaySeconds: Long, onlyIfChanged: Boolean = false) = enqueueLock.withLock {
+        val wm = WorkManager.getInstance(app)
+        val states = wm.getWorkInfosForUniqueWorkFlow(WORK_NOW).first().map { it.state }
+        val policy = when {
+            WorkInfo.State.RUNNING !in states -> ExistingWorkPolicy.REPLACE
+            // Another run already waits behind the running one; it will send this change too.
+            WorkInfo.State.BLOCKED in states -> return@withLock
+            // Never cancel a sync halfway: run again after it.
+            else -> ExistingWorkPolicy.APPEND_OR_REPLACE
+        }
+        val work = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(constraints())
+            .setInputData(workDataOf(SyncWorker.ONLY_IF_CHANGED to onlyIfChanged))
+        if (delaySeconds > 0) work.setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+        // Before Android 12 expedited work needs a notification; plain work starts promptly there anyway.
+        else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) work.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+        wm.enqueueUniqueWork(WORK_NOW, policy, work.build())
+        Unit
+    }
+
+    /** Ebook files and chapter downloads wait for Wi-Fi: sync again when the phone is on it. */
+    private fun syncWhenOnWifi() {
+        if (!automatic) return
         WorkManager.getInstance(app).enqueueUniqueWork(
-            "sync-now", ExistingWorkPolicy.REPLACE,
-            OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(constraints())
-                .setInitialDelay(20, TimeUnit.SECONDS) // batch bursts of page turns
-                .build(),
+            WORK_WIFI, ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<SyncWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()).build(),
         )
     }
 
@@ -114,6 +191,7 @@ class SyncManager(private val app: App) {
         val wm = WorkManager.getInstance(app)
         if (!enabled || !app.settings.current.autoSync) {
             wm.cancelUniqueWork("sync-periodic")
+            wm.cancelUniqueWork(WORK_WIFI)
             return
         }
         wm.enqueueUniquePeriodicWork(
@@ -128,11 +206,24 @@ class SyncManager(private val app: App) {
 
     // ---------- running
 
-    suspend fun syncNow(): Result<Unit> = mutex.withLock {
+    /**
+     * Syncs now, after any sync that's already running. [background] is for syncs nobody is watching;
+     * [onlyIfChanged] skips it when an earlier sync already sent everything.
+     */
+    suspend fun syncNow(background: Boolean = false, onlyIfChanged: Boolean = false): Result<Unit> {
+        if (background) return doSync(onlyIfChanged)
+        asked.incrementAndGet()
+        // A quiet sync already under way is now one the user waits for.
+        _state.update { if (it is SyncState.Running) it.copy(background = false) else it }
+        return try { doSync(onlyIfChanged) } finally { asked.decrementAndGet() }
+    }
+
+    private suspend fun doSync(onlyIfChanged: Boolean): Result<Unit> = mutex.withLock {
+        if (onlyIfChanged && !changed) return@withLock Result.success(Unit)
         withContext(Dispatchers.IO) {
             val backend = backend() ?: return@withContext Result.success(Unit)
             try {
-                _state.value = SyncState.Running("Connecting to ${backend.label}")
+                running("Connecting to ${backend.label}")
                 runSync(backend)
                 val notes = afterMerge(backend)
                 app.settings.update { it.copy(lastSync = System.currentTimeMillis(), lastSyncError = "", lastSyncNote = notes.joinToString("\n")) }
@@ -141,9 +232,11 @@ class SyncManager(private val app: App) {
                 Result.success(Unit)
             } catch (e: CancellationException) {
                 // Another sync replaced this one (or the app closed): not an error to show.
+                changed = true
                 _state.value = SyncState.Idle
                 throw e
             } catch (e: Exception) {
+                changed = true
                 val msg = e.message ?: e.javaClass.simpleName
                 android.util.Log.w(TAG, "sync failed: $msg", e)
                 app.settings.update { it.copy(lastSyncError = msg) }
@@ -156,10 +249,18 @@ class SyncManager(private val app: App) {
     /** True when book files and chapter downloads may use the network now (the Wi-Fi-only setting). */
     fun transfersAllowed(): Boolean {
         if (!app.settings.current.syncFilesWifiOnly) return true
+        return networkHas(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    /** True when the library itself may sync now: online, and on Wi-Fi if the user wants that. */
+    private fun networkAllowed(): Boolean = networkHas(
+        if (app.settings.current.syncWifiOnly) NetworkCapabilities.NET_CAPABILITY_NOT_METERED else NetworkCapabilities.NET_CAPABILITY_INTERNET,
+    )
+
+    private fun networkHas(capability: Int): Boolean {
         val cm = app.getSystemService(ConnectivityManager::class.java) ?: return false
         val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        return cm.getNetworkCapabilities(network)?.hasCapability(capability) == true
     }
 
     /**
@@ -169,7 +270,10 @@ class SyncManager(private val app: App) {
     private suspend fun afterMerge(backend: SyncBackend): List<String> {
         val s = app.settings.current
         if (!s.syncEbookFiles && !s.syncDownloadChapters) return emptyList()
-        if (!transfersAllowed()) return listOf("Ebook files and chapter downloads wait for Wi-Fi")
+        if (!transfersAllowed()) {
+            syncWhenOnWifi()
+            return listOf("Ebook files and chapter downloads wait for Wi-Fi")
+        }
         if (s.syncDownloadChapters) {
             try {
                 val n = merge.queueOfflineChapters()
@@ -181,23 +285,30 @@ class SyncManager(private val app: App) {
             }
         }
         if (!s.syncEbookFiles) return emptyList()
-        return BookFileSync(app, backend) { _state.value = SyncState.Running(it) }.run()
+        return BookFileSync(app, backend) { running(it) }.run()
     }
 
     private suspend fun runSync(backend: SyncBackend) {
         repeat(4) { attempt ->
-            _state.value = SyncState.Running("Reading library")
+            running("Reading library")
+            changed = false
             val remote = backend.read()
             val manifest = remote?.text?.takeIf { it.isNotBlank() }?.let {
                 try { SyncJson.decodeFromString(SyncManifest.serializer(), it) } catch (_: Exception) { null }
             }
-            _state.value = SyncState.Running("Merging")
-            val arrived = if (manifest != null) merge.apply(manifest) else emptyList()
-            _state.value = SyncState.Running("Saving")
-            val out = SyncJson.encodeToString(SyncManifest.serializer(), merge.snapshot())
+            running("Merging")
+            val merged = manifest?.let { merge.apply(it) }
+            if (merged != null && merged.readElsewhere.isNotEmpty()) _readElsewhere.update { it + merged.readElsewhere }
+            _checkingOnOpen.value = false
+            running("Saving")
+            val mine = merge.snapshot()
             try {
-                backend.write(out, remote)
-                merge.fetchMissingCovers(arrived)
+                // Opening the app often brings nothing new: don't upload the same library again.
+                if (merged == null || !sameLibrary(merged.remote, mine)) {
+                    backend.write(SyncJson.encodeToString(SyncManifest.serializer(), mine), remote)
+                    android.util.Log.i(TAG, "library sent")
+                }
+                merge.fetchMissingCovers(merged?.arrived.orEmpty())
                 return
             } catch (e: SyncConflict) {
                 if (attempt == 3) throw e
@@ -225,7 +336,8 @@ class SyncManager(private val app: App) {
     /** Stops syncing but keeps the saved login, so choosing the provider again is one tap. */
     suspend fun turnOff() {
         WorkManager.getInstance(app).cancelUniqueWork("sync-periodic")
-        WorkManager.getInstance(app).cancelUniqueWork("sync-now")
+        WorkManager.getInstance(app).cancelUniqueWork(WORK_NOW)
+        WorkManager.getInstance(app).cancelUniqueWork(WORK_WIFI)
         app.settings.update { it.copy(syncProvider = SyncProvider.OFF, lastSyncError = "", lastSyncNote = "") }
         _state.value = SyncState.Idle
     }
@@ -251,12 +363,18 @@ class SyncManager(private val app: App) {
 }
 
 private const val TAG = "EpubForgeSync"
+private const val WORK_NOW = "sync-now"
+private const val WORK_WIFI = "sync-on-wifi"
+private const val REOPEN_GAP_MS = 10_000L
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    companion object { const val ONLY_IF_CHANGED = "onlyIfChanged" }
+
     override suspend fun doWork(): Result {
         val app = applicationContext as App
+        app.settings.awaitLoaded()
         if (!app.sync.enabled) return Result.success()
-        return app.sync.syncNow().fold(
+        return app.sync.syncNow(background = true, onlyIfChanged = inputData.getBoolean(ONLY_IF_CHANGED, false)).fold(
             onSuccess = { Result.success() },
             onFailure = { if (it is SyncAuthError) Result.failure() else Result.retry() },
         )

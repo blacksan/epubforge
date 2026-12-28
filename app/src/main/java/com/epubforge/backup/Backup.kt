@@ -106,7 +106,7 @@ class BackupManager(private val app: App) {
             }
             val backup = info ?: throw IllegalArgumentException("This isn't an EpubForge backup (backup.json is missing).")
             val idMap = merge.idMap(backup.library)
-            val arrived = merge.apply(backup.library)
+            val arrived = merge.apply(backup.library).arrived
 
             // Move files into place for stories that exist after the merge.
             var chapterFiles = 0

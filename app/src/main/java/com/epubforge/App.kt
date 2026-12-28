@@ -75,13 +75,20 @@ class App : Application() {
                     isForeground = true
                     // Chapters queued while we were in the background (e.g. by a background sync) wait here.
                     scope.launch {
+                        settings.awaitLoaded()
+                        sync.syncOnOpen()
+                    }
+                    scope.launch {
                         try { if (db.queue().all().isNotEmpty()) downloads.start() } catch (_: Exception) { }
                     }
                 }
             }
             override fun onActivityStopped(activity: Activity) {
                 startedActivities = maxOf(0, startedActivities - 1)
-                if (startedActivities == 0) isForeground = false
+                if (startedActivities == 0) {
+                    isForeground = false
+                    if (!activity.isChangingConfigurations) sync.syncOnLeave()
+                }
             }
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
             override fun onActivityResumed(activity: Activity) {}

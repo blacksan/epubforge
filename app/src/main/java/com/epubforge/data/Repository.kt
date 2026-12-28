@@ -209,6 +209,7 @@ class Repository(private val app: App) {
 
     suspend fun updateStoryOptions(story: Story) {
         db.stories().upsert(story.copy(updatedAt = System.currentTimeMillis()))
+        app.sync.requestSync()
     }
 
     /** Exports downloaded chapters (all, or [urls]) to an EPUB file. */

@@ -38,6 +38,9 @@ services you choose.
     off the phone).
   - **Android backup** — the phone's own backup and phone-to-phone transfer.
 
+  Sync runs by itself when you open or leave the app, so a book opens where your other
+  phone left off. If you've already turned pages by then, the reader asks which place to keep.
+
   Sync covers the library, chapter lists, reading progress and history. Downloaded
   chapters stay on each device unless you include them in a backup file. Passwords and
   sign-in tokens are never put in backups.

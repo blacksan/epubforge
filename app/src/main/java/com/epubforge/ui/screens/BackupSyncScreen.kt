@@ -167,7 +167,7 @@ fun SyncScreen(onBack: () -> Unit, onMove: () -> Unit = {}) {
                         onSync = { scope.launch { app.sync.syncNow() } },
                         onDisconnect = { scope.launch { app.sync.turnOff(); choice = SyncProvider.OFF } },
                     )
-                    SwitchRow("Automatic sync", "After changes and every 6 hours", s.autoSync) { v -> scope.launch { app.settings.update { it.copy(autoSync = v) } } }
+                    SwitchRow("Automatic sync", "When you open or leave the app, after changes, and every 6 hours", s.autoSync) { v -> scope.launch { app.settings.update { it.copy(autoSync = v) } } }
                     SwitchRow("Sync on Wi-Fi only", null, s.syncWifiOnly) { v -> scope.launch { app.settings.update { it.copy(syncWifiOnly = v) } } }
                     SwitchRow("Sync ebook files", "Imported EPUB, PDF and other books are copied to your sync storage and to your other phones", s.syncEbookFiles) { v ->
                         scope.launch { app.settings.update { it.copy(syncEbookFiles = v) } }
@@ -175,7 +175,7 @@ fun SyncScreen(onBack: () -> Unit, onMove: () -> Unit = {}) {
                     SwitchRow("Download chapters from other phones", "When another phone saves chapters for offline reading, this phone downloads them from the site too", s.syncDownloadChapters) { v ->
                         scope.launch { app.settings.update { it.copy(syncDownloadChapters = v) } }
                     }
-                    SwitchRow("Only on Wi-Fi", "Book files and chapter downloads wait for Wi-Fi", s.syncFilesWifiOnly) { v ->
+                    SwitchRow("Only on Wi-Fi", "Book files and chapter downloads wait for Wi-Fi. Reading progress still syncs on mobile data", s.syncFilesWifiOnly) { v ->
                         scope.launch { app.settings.update { it.copy(syncFilesWifiOnly = v) } }
                     }
                 } else when (choice) {
